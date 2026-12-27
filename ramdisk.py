@@ -46,7 +46,7 @@ def unpack_base(image, root):
             dest.chmod(node.mode & 0o777)
 
 
-def cpu_builder(tmp):
+def test_builder(tmp, test):
     # Stage a private source tree for the stock linker script. Only the test
     # translation unit includes the shell entry and the thread helpers.
     tools = tmp / 'tools'
@@ -60,13 +60,16 @@ def cpu_builder(tmp):
     for src in (TOOLS / 'qemu-init').iterdir():
         if src.suffix in ('.h', '.c'):
             (init / includes.get(src.name, src.name)).symlink_to(src)
-    (init / 'cpu-test.c').symlink_to(PORT / 'cpu-test.c')
+    (init / test).symlink_to(PORT / test)
     return script
 
 
-def build(names, output=None, *, cpu_test=False):
+def build(names, output=None, *, cpu_test=False, display_test=False):
+    if cpu_test and display_test:
+        raise ValueError('choose one RAM disk test')
+    test = 'cpu-test' if cpu_test else 'display-test' if display_test else None
     if output is None:
-        output = OUTPUT.with_name('cpu-test.img') if cpu_test else OUTPUT
+        output = OUTPUT.with_name(test + '.img') if test else OUTPUT
     files = dict(firmware_files(names))
     # The loader reserves 1 MiB of the 64 MiB XNUP window. These are lower
     # bounds because bench adds its own headers, cmdline and optional identity.
@@ -79,7 +82,7 @@ def build(names, output=None, *, cpu_test=False):
     output.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         image = Path(tmp) / 'root.img'
-        builder = cpu_builder(Path(tmp)) if cpu_test else TOOLS / 'qemu-root.sh'
+        builder = test_builder(Path(tmp), test + '.c') if test else TOOLS / 'qemu-root.sh'
         subprocess.run([builder, image], check=True)
         if files:
             root = Path(tmp) / 'root'
@@ -111,10 +114,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--fw', action='append', default=[], metavar='FILE',
                         help=f'include one file relative to {FW}, repeatable')
-    parser.add_argument('--cpu-test', action='store_true',
+    tests = parser.add_mutually_exclusive_group()
+    tests.add_argument('--display-test', action='store_true',
+                       help='build display-test.img with four refresh rate changes before the shell')
+    tests.add_argument('--cpu-test', action='store_true',
                         help='build cpu-test.img with a bounded 30-second load before the shell')
     args = parser.parse_args()
     try:
-        build(args.fw, cpu_test=args.cpu_test)
+        build(args.fw, cpu_test=args.cpu_test, display_test=args.display_test)
     except (OSError, ValueError, apfs.ApfsError, subprocess.CalledProcessError) as error:
         parser.error(str(error))

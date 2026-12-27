@@ -62,6 +62,18 @@ class TestRoot(unittest.TestCase):
         self.assertIn(b'hw.thermal.hottest', program)
         self.assertIn(b'a shell on the console', program)
 
+    def test_display_probe_is_separate(self):
+        self.enterContext(patch.object(ramdisk, 'OUTPUT', self.image))
+        self.image = self.root / 'display-test.img'
+        ramdisk.build([], display_test=True)
+        program = self.contents()['/sbin/launchd'][1]
+        self.assertIn(b'hw.backlight.panel_hz', program)
+        self.assertIn(b'a shell on the console', program)
+        self.assertNotIn(b'cpu-test:', program)
+        self.assertFalse((self.root / 'test.img').exists())
+        with self.assertRaises(ValueError):
+            ramdisk.build([], display_test=True, cpu_test=True)
+
     def test_bad_input_preserves_last_image(self):
         self.image.write_bytes(b'previous image')
         (self.fw / 'link').symlink_to(self.image)
