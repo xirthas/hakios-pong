@@ -4,7 +4,7 @@
 
 ## Исходники и инструменты
 
-Начните в каталоге, содержащем `hakios-pong` и `hakios-xnu-kernel`. Для упаковки нужен коммит ядра `9c00d365` или более новый с поддержкой v4. Используйте отдельную рабочую копию [uefi-pong](https://github.com/Chengdong-Yu/uefi-pong/tree/8cbcb170451c407c902ad0826e086e8b57eac6a2). Сценарий изменяет в ней исходники и подмодуль Mu_Basecore. Внешнему пакету плат для генерации таблиц эта копия не нужна.
+Начните в каталоге, содержащем `hakios-pong` и `hakios-xnu-kernel`. Для упаковки нужен коммит ядра `9c00d365` или более новый с поддержкой v4. Используйте отдельную рабочую копию [uefi-pong](https://github.com/xirthas/uefi-pong/tree/8cbcb170451c407c902ad0826e086e8b57eac6a2). Сценарий изменяет в ней исходники и подмодуль Mu_Basecore. Внешнему пакету плат для генерации таблиц эта копия не нужна.
 
 На Linux нужны Git, Python с venv и pip, make, clang, lld, LLVM, iasl из ACPICA и dtc. Для проверок пригодятся QEMU AArch64 и Android platform-tools. Первый этап требует доступа к сети.
 
@@ -13,7 +13,7 @@ git init uefi-pong
 (
     set -e
     cd uefi-pong
-    git remote add origin https://github.com/Chengdong-Yu/uefi-pong.git
+    git remote add origin https://github.com/xirthas/uefi-pong.git
     git fetch --depth 1 origin 8cbcb170451c407c902ad0826e086e8b57eac6a2
     git checkout --detach FETCH_HEAD
     git submodule update --init --depth 1 --jobs 4
@@ -30,7 +30,7 @@ git init uefi-pong
 )
 ```
 
-Из [Device-Binaries](https://github.com/Project-Silicium/Device-Binaries/tree/8a0af9f69b01d126f016753f8909bf2d5b4ed3b0/pong) используется только каталог `pong/`. Допустима разреженная рабочая копия подмодуля. Источник драйверов указан как `Pong_V3.0-250506-1805`. Их совместимость с A065 на `B4.1-261014-1615` ещё предстоит проверить на устройстве.
+Из [Device-Binaries](https://github.com/Project-Silicium/Device-Binaries/tree/8a0af9f69b01d126f016753f8909bf2d5b4ed3b0/pong) используется только каталог `pong/`. Допустима разреженная рабочая копия подмодуля. Источник драйверов указан как `Pong_V3.0-250506-1805`. На A065 с `B4.1-261014-1615` проверен путь до USB-загрузчика. Остальные драйверы требуют отдельных тестов.
 
 ## Повторная сборка
 
@@ -60,6 +60,24 @@ ASAN_OPTIONS=detect_leaks=0 hakios-pong/build/test-xnup < hakios-pong/build/pong
 ```
 
 QEMU исполняет собранный BootShim с тестовым FD и реальным XNUP. Тест сравнивает содержимое обеих областей, в том числе при перекрытии, и проверяет отказ на испорченных заголовках. C-тест использует тот же парсер, который компилируется в BootManagerLib. Для проверки самого загрузчика через OpenDuet есть [отдельный сценарий](../BUILDING.md#загрузчик-в-qemu). Эти тесты не исполняют Mu на SoC телефона.
+
+## Результаты на A065
+
+На Nothing Phone (2) с Android `B4.1-261014-1615` штатный загрузчик ответил `product: taro` и `unlocked: yes`. Передача и временная загрузка `pong-usb.img` завершились с `OKAY`. После повторного подключения USB появился `xnuloader`. Команда `fastboot getvar board` вернула `pong`.
+
+Из лога `oem log` и карты `oem memmap` получены следующие строки.
+
+```text
+display 1080 x 2412 at b8000000
+platform pong
+usb: started
+  b0000000 - b4000000  type 0  64 MB
+  b8000000 - bab00000  type 0  43 MB
+```
+
+Обе области зарезервированы. Первая содержит XNUP, вторая — кадровый буфер. Вход в загрузчик произошёл на EL1 с частотой системного таймера 19,2 МГц. Строка POCO X5 Pro в шапке задана в `arch/arm64/boot/src/console.c`. Выбор платформы подтверждают строка `platform pong` и ответ по USB.
+
+Испытан образ SHA-256 `b73f756d5436a6c7d8d99daef68d62e677aae230564d8000888680655226d21f`. Ядро XNU в этом тесте не запускалось. После 180 секунд без команд хоста загрузчик перестаёт обслуживать watchdog, и возможна автоматическая перезагрузка.
 
 ## Первый запуск на A065
 

@@ -2,7 +2,7 @@
 
 Внешний пакет `pong` для [hakios-xnu-kernel](https://github.com/xirthas/hakios-xnu-kernel) на ветке `common`. Проверен с коммитом `9c00d365` и деревом Android с A065. Первый профиль рассчитан на одно ядро CPU и готовый кадровый буфер UEFI. Все аппаратные функции в `features` выключены.
 
-**На телефоне этот порт ещё не запускался.** На ПК проверены два этапа. С тестовым дисплеем OpenDuet и `loader.efi` в QEMU доходят до `platform pong` без ядра. С виртуальным оборудованием `qemu-virt` тот же загрузчик запускает XNU с профилем `phone_first` до тестовой оболочки. Оба запуска используют XNUP по адресу `0xb0000000`.
+**На A065 проверена временная загрузка Mu-Silicium и `loader.efi` по USB.** [Результаты первого запуска](uefi/README.md#результаты-на-a065) подтверждают шаг 5. XNU пока запускали только в QEMU. С тестовым дисплеем OpenDuet и `loader.efi` в QEMU доходят до `platform pong` без ядра. С виртуальным оборудованием `qemu-virt` тот же загрузчик запускает XNU с профилем `phone_first` до тестовой оболочки. Оба запуска используют XNUP по адресу `0xb0000000`.
 
 - [Mu-Silicium и временная загрузка `build/pong-usb.img`](uefi/README.md)
 - [Подключение пакета и проверки](BUILDING.md)
@@ -28,8 +28,8 @@
 | 2. Пакет | Плата, SoC, описание и отдельный репозиторий | — |
 | 3. Значения | `check`, первый шаг `doctor`, генерация таблиц, сверка с DTB | Окно I/O выбрано по адресам блоков. Нужна проверка на устройстве |
 | 4. UEFI | Собраны три файла Mu-Silicium и USB-образ Android v4. `doctor pong` и тесты BootShim прошли | — |
-| 5. Загрузчик | Собран, распознаёт модель в QEMU | Проверить переход из Mu в `loader.efi`, USB, GOP и `platform pong` по логу телефона |
+| 5. Загрузчик | На A065 через `fastboot boot` подтверждены GOP, `board: pong`, USB и резерв XNUP | — |
 | 6. XNU в QEMU | `make kernel-check` собрал arm64. Тестовая оболочка работает, в 34 тестах POST прошли 1345 проверок | Полный `make qemu` по критерию «ни одного FAIL» ещё не пройден |
-| 7. Первый запуск | Собран и проверен тестовый XNUP с профилем `phone_first` | Проверить на устройстве `board: pong`, затем `MiniIOMobileFramebuffer`, launchd и SpringBoard. Только после этого пробовать все восемь ядер и включать устройства по одному |
+| 7. Первый запуск | Собран и проверен тестовый XNUP с профилем `phone_first` | Проверить загрузку XNU на телефоне, затем `MiniIOMobileFramebuffer`, launchd и SpringBoard. Только после этого пробовать все восемь ядер и включать устройства по одному |
 
 Порядок работ и ограничения описаны в [porting.md](https://github.com/xirthas/hakios-xnu-kernel/blob/af2c28996adea7dabcc63fe323a8170e1e8b9dd3/Documentation/porting.md) и [porting-checklist.md](https://github.com/xirthas/hakios-xnu-kernel/blob/af2c28996adea7dabcc63fe323a8170e1e8b9dd3/Documentation/porting-checklist.md).

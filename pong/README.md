@@ -7,14 +7,14 @@
 | Параметр | Основание |
 | --- | --- |
 | `name`, `soc` | Android сообщает `Pong`, `A065`, `SM8475`, платформу `taro`. В FDT есть `qcom,cape`. В HakiOS имя пакета записано строчными буквами. |
-| `boot.fastboot-product` | Скрипт штатной прошивки `images/flash-stock.sh` ожидает `taro`. Само значение `fastboot getvar product` на этом аппарате ещё не запрашивали. |
-| `loader.fb-base` | `/reserved-memory/splash_region` начинается с `0xb8000000`, длина `0x02b00000`. Совпадает с `Display Reserved` в карте UEFI. Для проверки в QEMU задан шаг 1080 пикселей (4320 байт на строку). Фактический GOP нужно прочитать из лога загрузчика. |
-| `uefi` | [Конфигурация Mu-Silicium для Pong](https://github.com/Chengdong-Yu/uefi-pong/blob/8cbcb170451c407c902ad0826e086e8b57eac6a2/Resources/Configs/pong.toml) задаёт FD по `0xa7100000`, размер `0x300000`, заголовок Android v4. В штатном `boot.img` версия тоже 4. |
+| `boot.fastboot-product` | Скрипт штатной прошивки `images/flash-stock.sh` ожидает `taro`. Загрузчик A065 подтвердил `product: taro` до запуска Mu. |
+| `loader.fb-base` | `/reserved-memory/splash_region` начинается с `0xb8000000`, длина `0x02b00000`. Совпадает с `Display Reserved` в карте UEFI. Для проверки в QEMU задан шаг 1080 пикселей (4320 байт на строку). GOP на A065 подтвердил разрешение 1080 × 2412 и адрес `0xb8000000`. Шаг строки в логе отсутствует. |
+| `uefi` | [Конфигурация Mu-Silicium для Pong](https://github.com/xirthas/uefi-pong/blob/8cbcb170451c407c902ad0826e086e8b57eac6a2/Resources/Configs/pong.toml) задаёт FD по `0xa7100000`, размер `0x300000`, заголовок Android v4. В штатном `boot.img` версия тоже 4. |
 | `boot.cpus`, `bootargs` | Осознанный выбор для первого запуска. Одно ядро, вывод через существующий framebuffer, без управления частотами, питанием подсветки и накопителем. |
 
-В Android первая область RAM заканчивается на `0xea000000`, следующая начинается с `0xf1400000`. В [карте UEFI](https://github.com/Chengdong-Yu/uefi-pong/blob/8cbcb170451c407c902ad0826e086e8b57eac6a2/Platforms/Nothing/pongPkg/Library/MemoryMapLib/MemoryMapLib.c) этот разрыв занимает `TZApps Reserved`. **Стандартный адрес XNUP `0xf0000000` здесь использовать нельзя.**
+В Android первая область RAM заканчивается на `0xea000000`, следующая начинается с `0xf1400000`. В [карте UEFI](https://github.com/xirthas/uefi-pong/blob/8cbcb170451c407c902ad0826e086e8b57eac6a2/Platforms/Nothing/pongPkg/Library/MemoryMapLib/MemoryMapLib.c) этот разрыв занимает `TZApps Reserved`. **Стандартный адрес XNUP `0xf0000000` здесь использовать нельзя.**
 
-Для Mu и QEMU выбрано окно `[0xb0000000, 0xb4000000)` размером 64 МиБ. Оно помещается в одном банке памяти и не пересекается с фиксированными резервами FDT и текущим initrd Android. Одноимённый адрес в узле CNSS имеет имя `smmu_iova_ipa` и относится к адресному пространству SMMU. В Mu эту область резервирует MemoryMapLib. Скрипт сборки передаёт одинаковые значения BootShim, BootManagerLib и загрузчику. На устройстве нужно сверить итоговую карту памяти UEFI.
+Для Mu и QEMU выбрано окно `[0xb0000000, 0xb4000000)` размером 64 МиБ. Оно помещается в одном банке памяти и не пересекается с фиксированными резервами FDT и текущим initrd Android. Одноимённый адрес в узле CNSS имеет имя `smmu_iova_ipa` и относится к адресному пространству SMMU. В Mu эту область резервирует MemoryMapLib. Скрипт сборки передаёт одинаковые значения BootShim, BootManagerLib и загрузчику. На A065 команда `oem memmap` подтвердила 64 МиБ с типом 0 по этому адресу.
 
 ## Проверка SM8475
 
@@ -50,6 +50,6 @@
 
 ### Перед первым запуском
 
-Для пути через Mu-Silicium требуются `SILICIUM_UEFI.fd`, `BootShim.bin` и `device-tree.dtb` в `firmware/pong/uefi/` дерева ядра. Их готовит [сборка Mu](../uefi/README.md). Перенос XNUP проверен в QEMU, формат v4 сверен с `mkbootimg` без ключа. Запуск `loader.efi` из Mu и USB требуют испытания на A065. Проверка `doctor` определяет наличие файлов, совместимость их содержимого она не устанавливает.
+Для пути через Mu-Silicium требуются `SILICIUM_UEFI.fd`, `BootShim.bin` и `device-tree.dtb` в `firmware/pong/uefi/` дерева ядра. Их готовит [сборка Mu](../uefi/README.md). Перенос XNUP проверен в QEMU, формат v4 сверен с `mkbootimg` без ключа. На A065 проверены [переход в загрузчик и получение лога по USB](../uefi/README.md#результаты-на-a065). Проверка `doctor` определяет наличие файлов, совместимость их содержимого она не устанавливает.
 
 Отдельно проверить запись логов. В `arch/arm64/boot/src/logstore.c` загрузчик умеет писать в `logdump`, если UEFI предоставляет этот раздел. В Android на проверенном телефоне такого имени в `/dev/block/by-name` не обнаружено. OpenDuet инициализирует UFS самостоятельно. Аргумент `ufs_write=0` действует на ядро и не гарантирует режим только чтения для всех предыдущих этапов.
