@@ -1,0 +1,16 @@
+# Temporary eight-core runs on Nothing Phone (2). Use the external file by absolute path.
+include phone_first
+cpus=8
+cpufreq=1
+cpu_gov=1
+park_small=1
+# XNU boots on an efficiency core. Allow ordinary threads to use both CPU clusters.
+cpu_spill=1
+# Leave firmware bandwidth settings alone. thermal=2 would replace the load governor.
+ddr=0
+thermal=1
+rtc=1
+buttons=1
+touchscreen=1
+ufs_native=0
+ufs_write=0

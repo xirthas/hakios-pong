@@ -285,6 +285,14 @@ def main():
     os.environ['HAKIOS_DEVICES'] = str(HERE)
     sys.path[:0] = [str(kernel / 'tools'), str(kernel / 'boot/opencore')]
     import boards
+    import defconfig
+
+    profile = defconfig.arguments(str(HERE / 'configs/pong_8_defconfig'))
+    expected = ('cpus=8 cpufreq=1 cpu_gov=1 park_small=1 cpu_spill=1 thermal=1 rtc=1 '
+                'buttons=1 touchscreen=1 ddr=0 ufs_native=0 ufs_write=0 gpu=0 metal=0 wifi=0')
+    for argument in expected.split():
+        require(profile.get(defconfig.key(argument)) == argument, f'pong_8 needs {argument}')
+    require('bootcpu' not in profile and 'cpumask' not in profile, 'pong_8 needs all CPUs including CPU0')
 
     found = next((p for p in boards.board_files() if p.parent.name == 'pong'), None)
     require(found and found.resolve() == HERE / 'pong/board.dts', 'a local copy shadows this package')
