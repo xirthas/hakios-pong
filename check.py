@@ -158,6 +158,14 @@ def check_fdt(path, board, soc):
                           n.cell('qcom,mdss-dsi-panel-height') == HEIGHT for _, n in panel.walk()),
             'expected a 1080x2412 Visionox timing')
 
+    light = board['backlight']
+    require(panel.string('qcom,mdss-dsi-panel-type') == 'dsi_cmd_mode' and
+            panel.string('qcom,mdss-dsi-bl-pmic-control-type') == 'bl_ctrl_dcs' and
+            'qcom,mdss-dsi-bl-inverted-dbv' in panel.props and
+            light['min'] == panel.cell('qcom,mdss-dsi-bl-min-level') and
+            light['max'] + 1 == panel.cell('qcom,mdss-dsi-bl-hbm-level') <= panel.cell('qcom,mdss-dsi-bl-max-level'),
+            'DCS brightness or HBM range differs')
+
     platform = soc['platform']
     gic = root.find('/soc/interrupt-controller@17100000')
     require(gic and gic.regs(1, 1) == [(platform['gic_dist'], 0x10000),
@@ -311,6 +319,10 @@ def main():
     require({'cpufreq-epss', 'ddr-rpmh', 'display-scan'} <= set(board['features']), 'expected EPSS, DDR and display scan')
     require('touch-goodix' in board['features'] and board['touch'].get('io_shared') and
             board['touch'].get('analog_millivolts') == 2700, 'expected fixed Goodix and shared display rail')
+    light = board.get('backlight', {})
+    require(light.get('type') == 'dcs' and light['panel_mode'] == 'command' and light['bytes'] == 2 and
+            light['byte_order'] == 'msb-first' and light['min'] <= light['restore'] <= light['max'] < 4080,
+            'expected a two-byte DCS brightness range below HBM')
     print('External package pong (sm8475) OK', flush=True)
     if args.dtb:
         check_fdt(args.dtb, board, socs['pong'])

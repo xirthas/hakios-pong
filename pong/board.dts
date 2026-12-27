@@ -28,6 +28,18 @@
 		           "thermal=0", "rtc=0", "ufs_native=0", "ufs_write=0";
 	};
 
+	// Visionox NT37705. Keep manual brightness below the Android HBM threshold
+	// (4080). The loader gets a readable level, not a sampled power-on value.
+	backlight {
+		type = "dcs";
+		panel-mode = "command";
+		min = <10>;
+		max = <4079>;
+		restore = <1024>;
+		bytes = <2>;
+		byte-order = "msb-first";
+	};
+
 	// PMK8350 PON_HLOS and PM8350 GPIO6 share SPMI bus 0.
 	buttons {
 		pon = <0x013>;
