@@ -5,8 +5,8 @@
 	soc = "sm8475";
 	description = "Nothing Phone (2)";
 
-	// phone_first keeps both drivers off until buttons=1 or touchscreen=1 is requested.
-	features = "buttons-pmic", "touch-goodix";
+	// phone_first leaves each of these drivers off until explicitly requested.
+	features = "buttons-pmic", "touch-goodix", "ddr-rpmh", "cpufreq-epss";
 
 	loader {
 		// /reserved-memory/splash_region, also the base exposed by SimpleFbDxe.
@@ -43,7 +43,7 @@
 	};
 
 	// Lower bounds from Android policy0/4/7 in whole MHz (300000/633600/787200 kHz).
-	// Only thermal=1 (read TSENS) is used during bring-up. Keep EPSS writes off.
+	// Use thermal=1 to monitor TSENS without changing EPSS from the thermal driver.
 	thermal {
 		floor-mhz = <300 633 787>;
 	};

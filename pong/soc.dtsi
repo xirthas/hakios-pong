@@ -70,6 +70,8 @@
 		// apps_rsc uses drv-2.
 		rsc = <0x17a20000>;
 		tcs-offset = <0xd00>;
+		// apps_rsc qcom,tcs-config, in hardware order. No control set on this DRV.
+		tcs-counts = <3 2 2 0 1>;
 	};
 
 	ipc {

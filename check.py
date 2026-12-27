@@ -170,6 +170,14 @@ def check_fdt(path, board, soc):
     size = freq['epss_domain_size']
     domains = [(freq['epss'] + i * size, size) for i in range(len(freq['domain_cores']))]
     require(regs.get('/soc/qcom,cpufreq-hw', [])[:len(domains)] == domains, 'EPSS domains differ')
+    epss = root.find('/soc/qcom,cpufreq-hw')
+    require('qcom,cpufreq-hw-epss' in epss.compatible() and epss.cell('qcom,lut-row-size') == 4,
+            'unexpected EPSS registers or row stride')
+    groups = [i for i, count in enumerate(freq['domain_cores']) for _ in range(count)]
+    for core, group in enumerate(groups):
+        cpu = root.find(f"/cpus/cpu@{core << platform['core_shift']:x}")
+        require(cpu and cpu.cells('qcom,freq-domain')[:2] == [epss.cell('phandle'), group],
+                f'CPU{core} EPSS domain differs')
     require(platform['io_base'] <= soc['clocks']['gcc'] and
             platform['io_base'] + platform['io_size'] >= domains[-1][0] + size,
             'I/O window must cover GCC through the last EPSS domain')
@@ -184,11 +192,15 @@ def check_fdt(path, board, soc):
     require(rsc and rsc.cell('qcom,drv-id') == 2 and rsc.strings('reg-names')[2:3] == ['drv-2'] and
             rsc.regs(1, 1)[2:3] == [(rpmh['rsc'], 0x10000)] and rsc.cell('qcom,tcs-offset') == rpmh['tcs_offset'],
             'RPMh application sequencer differs')
+    # Linux dt-bindings/soc/qcom,rpmh-rsc.h numbers sleep/wake before active.
+    config = rsc.cells('qcom,tcs-config')
+    require(config[::2] == [2, 0, 1, 3, 4] and config[1::2] == rpmh['tcs_counts'],
+            'RPMh TCS order or counts differ')
     db = root.find('/reserved-memory/aop_cmd_db_region@80860000')
     require(db and 'qcom,cmd-db' in db.compatible() and
             db.regs(2, 2) == [(rpmh['cmd_db'], rpmh['cmd_db_size'])], 'RPMh command database differs')
     check_touch(root, board['touch'])
-    print('FDT: panel, framebuffer, GIC, CPU, EPSS, SPMI, keys, RTC, TSENS, MDSS GDSC and Goodix OK', flush=True)
+    print('FDT: panel, framebuffer, GIC, CPU, EPSS, RPMh, SPMI, keys, RTC, TSENS, MDSS GDSC and Goodix OK', flush=True)
 
 
 def build_loader(kernel):
@@ -279,6 +291,7 @@ def main():
     socs, devices = boards.load()
     board = devices['pong']
     require(board['soc'] == 'sm8475', 'expected SM8475')
+    require({'cpufreq-epss', 'ddr-rpmh'} <= set(board['features']), 'expected EPSS and DDR support')
     require('touch-goodix' in board['features'] and board['touch'].get('io_shared') and
             board['touch'].get('analog_millivolts') == 2700, 'expected fixed Goodix and shared display rail')
     print('External package pong (sm8475) OK', flush=True)
