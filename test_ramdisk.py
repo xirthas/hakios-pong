@@ -45,6 +45,23 @@ class TestRoot(unittest.TestCase):
         self.assertEqual(result['/fw/sensors/manifest'][1], b'two')
         self.assertEqual(self.image.stat().st_mode & 0o777, 0o600)
 
+    def test_load_is_only_in_the_explicit_cpu_test(self):
+        self.enterContext(patch.object(ramdisk, 'OUTPUT', self.image))
+        ramdisk.build([])
+        base = self.contents()
+        normal = self.image.read_bytes()
+        self.image = self.root / 'cpu-test.img'
+        ramdisk.build([], cpu_test=True)
+        probe = self.contents()
+        self.assertEqual(base.keys(), probe.keys())
+        self.assertEqual((self.root / 'test.img').read_bytes(), normal)
+        self.assertNotIn(b'cpu-test:', base['/sbin/launchd'][1])
+        mode, program = probe['/sbin/launchd']
+        self.assertTrue(mode & 0o111)
+        self.assertIn(b'cpu-test: 8 workers', program)
+        self.assertIn(b'hw.thermal.hottest', program)
+        self.assertIn(b'a shell on the console', program)
+
     def test_bad_input_preserves_last_image(self):
         self.image.write_bytes(b'previous image')
         (self.fw / 'link').symlink_to(self.image)
