@@ -106,6 +106,36 @@ hakios-xnu-kernel/workbench/qemu_smp_test.sh "$XNU"
 
 В повторном тесте виртуального звука после выхода QEMU длины RIFF и data в WAV остались нулевыми, поэтому `tone_in_wav.py` отклонил файл. В 176400 байтах PCM за заголовком измерено 439,54 Гц в течение 1 с при заданных 440 Гц. Это результат для виртуального устройства. Физический аудиотракт Pong ещё не проверялся.
 
+## Тестовый RAM-диск
+
+[ramdisk.py](ramdisk.py) запускает штатный `tools/qemu-root.sh` из соседнего
+`hakios-xnu-kernel`. Без аргументов получается исходный тестовый диск с оболочкой.
+С параметрами `--fw` скрипт добавляет в `/fw` только перечисленные файлы из локального
+`hakios-xnu-kernel/firmware/pong/fw/`, сохраняя относительные пути. Каждый файл нужно
+указать отдельно. Ссылки, выход из каталога и файл `network` запрещены.
+
+Из общего каталога репозиториев для теста без файлов телефона выполните
+
+```sh
+python3 hakios-pong/test_ramdisk.py
+python3 hakios-pong/ramdisk.py
+```
+
+Для проверки добавления файла можно использовать локальную копию
+`/vendor/firmware/haptic_ram.bin` с собственного A065. Сохраните её под тем же именем в
+`firmware/pong/fw/` ядра. Сборщик не читает телефон. Пример сборки с этим файлом
+
+```sh
+export BENCH_KERNEL="$(realpath xnu-12377-hakios/BUILD/obj/mach.development.bcm2837)"
+python3 hakios-pong/ramdisk.py --fw haptic_ram.bin
+python3 hakios-xnu-kernel/tools/apfs/apfs.py tree hakios-pong/build/test-root.img
+```
+
+Скрипт сверяет содержимое файлов в APFS и права запуска `/sbin/launchd` перед заменой
+`build/test-root.img`. Готовый диск доступен только владельцу. Не публикуйте его.
+Весь XNUP для `bench run` должен поместиться в 63 МиБ. Если задан `BENCH_KERNEL`,
+сборщик учитывает размер ядра. Оставляйте место под заголовки, аргументы и идентификацию.
+
 ## XNU на телефоне
 
 На A065 с B4.1-261014-1615 проверен запуск XNU 12377.121.6 из [резидентного USB-загрузчика](uefi/README.md#первый-запуск-на-a065). Для повторения нужен свежий сеанс `xnuloader` без предыдущих запусков ядра и без ранее отправленного системного диска. Подключите только Pong. Сначала проверьте `fastboot -s xnuloader getvar board`. Ожидается `pong`. Команды выполняются из родительского каталога репозиториев.
@@ -113,13 +143,18 @@ hakios-xnu-kernel/workbench/qemu_smp_test.sh "$XNU"
 ```sh
 export HAKIOS_DEVICES="$(realpath hakios-pong)"
 export BENCH_KERNEL="$(realpath xnu-12377-hakios/BUILD/obj/mach.development.bcm2837)"
-hakios-xnu-kernel/tools/qemu-root.sh hakios-pong/build/test-root.img
+python3 hakios-pong/ramdisk.py  # либо добавьте --fw, как описано выше
 export BENCH_RAMDISK="$(realpath hakios-pong/build/test-root.img)"
 BENCH_BOARD=pong BENCH_DEFCONFIG=phone_first BENCH_CMDLINE=rd=md0 \
     BENCH_SECS=60 BENCH_FOLLOW=2 BENCH_FOLLOW_KEEP=1 hakios-xnu-kernel/bench run
 ```
 
-Команда `bench run` отправляет тестовый APFS-диск размером 4 МиБ в одном XNUP с ядром. Отдельная команда `bench ramdisk` здесь не нужна. Профиль и пакет платы задают `cpus=1 ufs_native=0 ufs_write=0`. При этом запуске итоговый лог стал доступен после возврата в загрузчик. Проверьте `hakios-xnu-kernel/logs/last.log`.
+Команда `bench run` отправляет тестовый APFS-диск в одном XNUP с ядром. Если в загрузчике остался системный образ, перед запуском выполните `BENCH_BOARD=pong hakios-xnu-kernel/bench ramdisk none`. Иначе этот образ займёт `md0`, а тестовый диск станет `md1`. Профиль и пакет платы задают `cpus=1 ufs_native=0 ufs_write=0`. Проверьте `hakios-xnu-kernel/logs/last.log`.
+
+На A065 проверен диск 4 МиБ с `/fw/haptic_ram.bin`. В двух запусках с `BENCH_SECS=45` были
+`BSD root: md0`, `processors 1`, PID 1 и приглашение оболочки. Оба раза ядро вернулось в
+загрузчик без паники. В логе остались сообщения об ошибке создания swap и три исключения
+до запуска оболочки. В профиле `phone_first` стоит `haptic=0`, работу мотора эти тесты не проверяют.
 
 В первом запуске планировщик зарегистрировал один процессор, а ядро определило плату `pong (Nothing Phone (2), sm8475)` с пустым списком функций. `MiniIOMobileFramebuffer` показал логический дисплей 1125 × 2436 на физической панели 1080 × 2412 с шагом строки 4320 байт. Логический размер задаёт тестовая идентификация. В UEFI до запуска XNU текстовая консоль 80 × 25 центрируется отдельно драйвером GraphicsConsoleDxe.
 
