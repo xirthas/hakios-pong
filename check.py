@@ -130,8 +130,8 @@ def check_fdt(path, board, soc):
     print('FDT: panel, framebuffer, GIC, CPU, EPSS, SPMI, MDSS GDSC and Goodix wiring OK', flush=True)
 
 
-def smoke(kernel, board):
-    from Library import OcBootImageLib, OcDuetLib
+def build_loader(kernel):
+    from Library import OcDuetLib
 
     # Use a public placeholder even if an identity from a private IPSW is already present.
     loader = kernel / 'arch/arm64/boot'
@@ -140,8 +140,14 @@ def smoke(kernel, board):
     env = dict(os.environ, LOADER_OUT=str(OUT), LOADER_IDENTITY=str(identity),
                LOADER_CFLAGS=f'-DPAYLOAD_BASE={PAYLOAD:#x}ULL -DPAYLOAD_MAX_SIZE={OcDuetLib.PAYLOAD_MAX:#x}ULL')
     subprocess.run([loader / 'build.sh'], cwd=kernel, env=env, check=True)
+    return OUT / 'loader.efi'
+
+
+def smoke(kernel, board):
+    from Library import OcBootImageLib, OcDuetLib
+
+    efi = build_loader(kernel).read_bytes()
     duet = OcDuetLib.build(OUT / 'OpenDuet.bin').read_bytes()
-    efi = (OUT / 'loader.efi').read_bytes()
     payload = OcBootImageLib.payload([('loader.efi', efi)])
     fb = board['loader']['fb_base']
     image = OcDuetLib.boot_image(duet, payload, b'', (fb, WIDTH, HEIGHT, STRIDE),
