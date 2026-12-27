@@ -109,6 +109,30 @@ def check_reboot_reason(root, spmi):
             reason.cells('nvmem-cells') == [cell.cell('phandle')], 'unexpected bootloader restart cell')
 
 
+def check_monitors(root, board, soc):
+    bus = root.find('/soc/qcom,spmi@c42d000')
+    pmk = bus.child('qcom,pmk8350@0')
+    pon = pmk.child('pon_hlos@1300')
+    keys = board['buttons']
+    require(pon and pon.cell('reg') == keys['pon'] << 8, 'PON_HLOS address differs')
+    for name, bit, code in [('pwrkey', 7, 116), ('resin', 6, 114)]:
+        key = pon.child(name)
+        require(key and key.cell('linux,code') == code and
+                key.cells('interrupts')[:3] == [0, keys['pon'], bit], f'{name} wiring differs')
+    gpio = bus.find('qcom,pm8350@1/pinctrl@8800')
+    up = root.find('/soc/gpio_keys/vol_up')
+    require(gpio and up and up.cell('linux,code') == 115 and
+            up.cells('gpios') == [gpio.cell('phandle'), 6, 1] and
+            keys['volume_up'] == 0x100 + (gpio.cell('reg') >> 8) + 6 - 1, 'volume up wiring differs')
+    rtc = pmk.child('rtc@6100')
+    require(rtc and 'qcom,pmk8350-rtc' in rtc.compatible() and rtc.strings('reg-names')[0:1] == ['rtc']
+            and rtc.cell('reg') == board['rtc']['peripheral'] << 8, 'RTC_RW address differs')
+    for addr in soc['thermal']['tsens']:
+        node = root.find(f'/soc/thermal-sensor@{addr:x}')
+        require(node and 'qcom,tsens-v2' in node.compatible() and node.cell('reg') == addr
+                and node.cell('#qcom,sensors') == 16, f'TSENS at {addr:#x} differs')
+
+
 def check_fdt(path, board, soc):
     from Library import OcDeviceTreeLib, OcProfileLib
 
@@ -144,11 +168,12 @@ def check_fdt(path, board, soc):
             platform['io_base'] + platform['io_size'] >= domains[-1][0] + size,
             'I/O window must cover GCC through the last EPSS domain')
     check_reboot_reason(root, soc['spmi'])
+    check_monitors(root, board, soc)
     clocks = soc['clocks']
     gdsc = root.find('/soc/qcom,gdsc@af09000')
     require(gdsc and gdsc.cell('reg') == clocks['dispcc'] + clocks['dispcc_mdss_gdscr'], 'MDSS GDSC differs')
     check_touch(root, board['touch'])
-    print('FDT: panel, framebuffer, GIC, CPU, EPSS, SPMI, MDSS GDSC and Goodix wiring OK', flush=True)
+    print('FDT: panel, framebuffer, GIC, CPU, EPSS, SPMI, keys, RTC, TSENS, MDSS GDSC and Goodix OK', flush=True)
 
 
 def build_loader(kernel):

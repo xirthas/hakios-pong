@@ -5,8 +5,8 @@
 	soc = "sm8475";
 	description = "Nothing Phone (2)";
 
-	// First boot uses the framebuffer left by the firmware. No peripheral driver yet.
-	features = <>;
+	// The driver polls the PMIC inputs without reconfiguring them. phone_first keeps it off.
+	features = "buttons-pmic";
 
 	loader {
 		// /reserved-memory/splash_region, also the base exposed by SimpleFbDxe.
@@ -31,7 +31,21 @@
 	// PMK8350 PON_HLOS and PM8350 GPIO6 share SPMI bus 0.
 	buttons {
 		pon = <0x013>;
+		pon-name = "PMK8350 PON";
 		volume-up = <0x18d>;
+		volume-up-name = "PM8350 GPIO6";
+	};
+
+	// The PMK8350 RTC_RW counter is distinct from its alarm at 0x6200.
+	rtc {
+		peripheral = <0x061>;
+		name = "PMK8350 RTC";
+	};
+
+	// Lower bounds from Android policy0/4/7 in whole MHz (300000/633600/787200 kHz).
+	// Only thermal=1 (read TSENS) is used during bring-up. Keep EPSS writes off.
+	thermal {
+		floor-mhz = <300 633 787>;
 	};
 
 	// PM8350C on the same bus, slave 2.
