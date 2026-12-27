@@ -1,11 +1,12 @@
 # HakiOS для Nothing Phone (2)
 
-Внешний пакет `pong` для [hakios-xnu-kernel](https://github.com/xirthas/hakios-xnu-kernel) на ветке `common`. Для текущего описания платы требуется ядро `b908d24e` или новее с поддержкой двух регуляторов Goodix и арбитра SPMI v7. Первый профиль рассчитан на одно ядро CPU и готовый кадровый буфер UEFI. В `features` включены кнопки PMIC и Goodix Berlin D. В базовом `phone_first` опрос кнопок и сенсорного экрана, чтение RTC и температуры отключены.
+Внешний пакет `pong` для [hakios-xnu-kernel](https://github.com/xirthas/hakios-xnu-kernel) на ветке `common`. Для текущего описания платы требуется ядро `b5b08040` или новее. По умолчанию профиль `phone_first` использует одно ядро CPU и кадровый буфер UEFI. Управление частотами, запрос полосы DDR, кнопки, сенсорный экран, RTC и TSENS включаются отдельно.
 
-**На A065 запущен XNU 12377.121.6 с одним ядром и профилем `phone_first`.** С тестового APFS-диска в RAM стартовали `/sbin/launchd` и оболочка проекта. Через 60 секунд ядро вернулось в USB-загрузчик без паники. В отдельном тесте на телефоне подтверждены обе клавиши громкости, кнопка питания, счётчик RTC и показания TSENS. Драйвер Goodix Berlin D зарегистрировал перемещения и одновременное касание двумя пальцами. Загрузка до SpringBoard пока не подтверждена.
+**На A065 XNU 12377.121.6 прошёл загрузку с 1, 2, 4 и 8 ядрами.** С тестового APFS-диска в RAM стартовали `/sbin/launchd` и оболочка проекта. В первом одноядерном тесте ядро через 60 секунд вернулось в USB-загрузчик без паники. В отдельном тесте на телефоне подтверждены обе клавиши громкости, кнопка питания, счётчик RTC и показания TSENS. Драйвер Goodix Berlin D зарегистрировал перемещения и одновременное касание двумя пальцами. Загрузка до SpringBoard пока не подтверждена.
 
 - [Тестовый RAM-диск для проверки драйверов](BUILDING.md#тестовый-ram-диск)
 - [Сенсорный экран Goodix Berlin D](BUILDING.md#goodix-berlin-d)
+- [Восемь ядер и DDR](BUILDING.md#восемь-ядер-и-ddr)
 - [Кнопки, часы и температура](BUILDING.md#кнопки-часы-и-температура)
 - [Первый запуск XNU на телефоне](BUILDING.md#xnu-на-телефоне)
 - [Mu-Silicium и временная загрузка `build/pong-usb.img`](uefi/README.md)
@@ -34,6 +35,6 @@
 | 4. UEFI | Собраны три файла Mu-Silicium и USB-образ Android v4. `doctor pong` и тесты BootShim прошли | — |
 | 5. Загрузчик | На A065 через `fastboot boot` подтверждены GOP, `board: pong`, USB и резерв XNUP | — |
 | 6. XNU в QEMU | `make kernel-check` собрал arm64. Тестовая оболочка работает, в 34 тестах POST прошли 1345 проверок | Полный `make qemu` по критерию «ни одного FAIL» ещё не пройден |
-| 7. Первый запуск | XNU на A065, одно ядро, `MiniIOMobileFramebuffer`, тестовый launchd и оболочка | Проверить launchd и SpringBoard с системным образом Darwin. Только после этого пробовать все восемь ядер и включать устройства по одному |
+| 7. Первый запуск | XNU на A065, до восьми ядер, `MiniIOMobileFramebuffer`, тестовый launchd и оболочка | Проверить launchd и SpringBoard с системным образом Darwin. |
 
 Порядок работ и ограничения описаны в [porting.md](https://github.com/xirthas/hakios-xnu-kernel/blob/af2c28996adea7dabcc63fe323a8170e1e8b9dd3/Documentation/porting.md) и [porting-checklist.md](https://github.com/xirthas/hakios-xnu-kernel/blob/af2c28996adea7dabcc63fe323a8170e1e8b9dd3/Documentation/porting-checklist.md).

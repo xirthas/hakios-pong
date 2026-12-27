@@ -27,7 +27,7 @@
 | Дисплей | Выбор ABL — Visionox NT37705, command mode. DRM сообщает 1080 × 2412 при 60/90/120 Гц. В DSI0 используются `dsi_ctrl` и `mdp_intf_base`. Смещения AHB `0x37004` и `0x80a4` получены из `drivers/clk/qcom/gcc-waipio.c` и `dispcc-waipio.c`. MDSS GDSC — `0xaf09000`, смещение от DISPCC `0x9000`. |
 | PMIC | У арбитра SPMI v7 две шины. На шине 0 находятся PMK8350 PON `0x013`, GPIO6 PM8350 для Volume Up `0x18d`, вспышка и термосигнализация PM8350C `0x2ee` и `0x20a`. Идентификатор содержит номер ведомого и старший байт адреса. RTC `0x061` пока пропущен. |
 | Touch | `/soc/spi@990000/goodix-berlin@0` и `cape-qrd.dtsi` описывают Goodix Berlin D. В Android на `spi0.0` привязан `gtx8_spi`. QUP0 SE4, GPIO 16–19, reset 20, IRQ 21. По ссылкам на регуляторы AVDD — L3C (`ldoc3`), IOVDD — общая с панелью L12C (`ldoc12`). Тактирование проверяется командой `tools/qupclocks.py PATH/TO/gcc-waipio.c 0 4`. |
-| RPMh, IPC | `qcom,cmd-db`, `apps_rsc` с `drv-2` и `qcom,tcs-offset`, `qcom,qmp-mbox`, IPCC, область SMEM и её блокировка 3 относительно TCSR. Для голосования DDR предстоит проверить ресурсы BCM и назначение TCS. |
+| RPMh, IPC | `qcom,cmd-db`, `apps_rsc` с `drv-2` и `qcom,tcs-offset`, `qcom,qmp-mbox`, IPCC, область SMEM и её блокировка 3 относительно TCSR. В `apps_rsc` три активных набора команд, два для сна, два для пробуждения и один для быстрого пути. В `tcs-counts = <3 2 2 0 1>` ноль обозначает отсутствие группы управления. [Проверка DDR](../BUILDING.md#восемь-ядер-и-ddr) подтвердила доступ к MC0, SH0 и ACV. |
 | UFS, SMMU, TSENS | Использованы `ufs_mem`, `apps-smmu@15000000` и два `tsens_tm_physical`. Температурные пороги конкретной платы не определены. Адрес UFS нужен для описания платформы. Раздела `darwin` в пакете нет. |
 
 ## Сверка с UniXNU-pong
