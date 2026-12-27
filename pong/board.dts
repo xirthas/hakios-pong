@@ -6,7 +6,7 @@
 	description = "Nothing Phone (2)";
 
 	// phone_first leaves each of these drivers off until explicitly requested.
-	features = "buttons-pmic", "touch-goodix", "ddr-rpmh", "cpufreq-epss";
+	features = "buttons-pmic", "touch-goodix", "ddr-rpmh", "cpufreq-epss", "display-scan";
 
 	loader {
 		// /reserved-memory/splash_region, also the base exposed by SimpleFbDxe.

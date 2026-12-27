@@ -184,6 +184,15 @@ def check_fdt(path, board, soc):
     check_reboot_reason(root, soc['spmi'])
     check_monitors(root, board, soc)
     clocks = soc['clocks']
+    # The firmware's DSI0 uses INTF1. The controller and scan counters are separate mappings.
+    dsi = root.find('/soc/qcom,mdss_dsi_ctrl0@ae94000')
+    require(dsi and dsi.strings('reg-names')[::2] == ['dsi_ctrl', 'mdp_intf_base'] and
+            dsi.regs(1, 1)[::2] == [(soc['display']['dsi0'], 0x400), (soc['display']['intf1'], 0x300)],
+            'DSI0 or INTF1 differs')
+    cc = regs.get('/soc/clock-controller@af00000', [])
+    require(cc and cc[0][0] == clocks['dispcc'] and
+            all(0 <= v <= cc[0][1] - 4 for k, v in clocks.items() if k.startswith('dispcc_mdss_')),
+            'MDSS clock register outside DISPCC')
     gdsc = root.find('/soc/qcom,gdsc@af09000')
     require(gdsc and gdsc.cell('reg') == clocks['dispcc'] + clocks['dispcc_mdss_gdscr'], 'MDSS GDSC differs')
     # SPI power votes use the application processor's RPMh sequencer and the firmware command DB.
@@ -299,7 +308,7 @@ def main():
     socs, devices = boards.load()
     board = devices['pong']
     require(board['soc'] == 'sm8475', 'expected SM8475')
-    require({'cpufreq-epss', 'ddr-rpmh'} <= set(board['features']), 'expected EPSS and DDR support')
+    require({'cpufreq-epss', 'ddr-rpmh', 'display-scan'} <= set(board['features']), 'expected EPSS, DDR and display scan')
     require('touch-goodix' in board['features'] and board['touch'].get('io_shared') and
             board['touch'].get('analog_millivolts') == 2700, 'expected fixed Goodix and shared display rail')
     print('External package pong (sm8475) OK', flush=True)
