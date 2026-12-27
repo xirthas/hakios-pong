@@ -14,8 +14,8 @@ KERNEL = PORT.parent / 'hakios-xnu-kernel'
 FV = MU / 'Build/pongPkg/RELEASE_CLANGPDB/FV'
 
 sys.path[:0] = [str(PORT), str(KERNEL / 'tools'), str(KERNEL / 'boot/opencore')]
-from check import OUT, PAYLOAD, build_loader, require
-from Library import OcDuetLib
+from check import OUT, PAYLOAD, build_loader, check_reboot_reason, require
+from Library import OcDeviceTreeLib, OcDuetLib
 import boards
 import image
 
@@ -36,7 +36,8 @@ def main():
     os.environ['HAKIOS_DEVICES'] = str(PORT)
     found = next((p for p in boards.board_files() if p.parent.name == 'pong'), None)
     require(found and found.resolve() == PORT / 'pong/board.dts', 'a local copy shadows this package')
-    board = boards.load()[1]['pong']
+    socs, devices = boards.load()
+    board = devices['pong']
     OUT.mkdir(exist_ok=True)
     build_firmware(board['uefi'])
     loader = build_loader(KERNEL)
@@ -44,6 +45,7 @@ def main():
     firmware = KERNEL / 'firmware/pong/uefi'
     firmware.mkdir(parents=True, exist_ok=True)
     fd, shim, tree = (FV / name for name in ('SILICIUM_UEFI.fd', 'BootShim.bin', 'device-tree.dtb'))
+    check_reboot_reason(OcDeviceTreeLib.parse_dtb(tree.read_bytes()), socs['pong']['spmi'])
     for path in (fd, shim, tree):
         (firmware / path.name).write_bytes(path.read_bytes())
     payload = OUT / 'pong-usb.payload'

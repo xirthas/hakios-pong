@@ -87,6 +87,28 @@ def check_touch(root, touch):
             'touch coordinates differ')
 
 
+def check_reboot_reason(root, spmi):
+    # BootReasonDxe in uefi-pong uses this one field before a PSCI reset.
+    # Check the bus, ownership domain and nvmem link, including the DTB shipped with Mu.
+    bus = root.find('/soc/qcom,spmi@c42d000')
+    require(bus and bus.enabled() and bus.cell('qcom,bus-id') == spmi['bus'] == 0 and
+            bus.cell('qcom,ee') == spmi['ee'] == 0, 'expected SPMI bus 0 and EE 0')
+    regions = dict(zip(bus.strings('reg-names'), bus.regs(1, 1)))
+    for label, key, address in [('cnfg', 'cnfg', 0xc42d000), ('core', 'core', 0xc400000),
+                                ('chnls', 'channels', 0xc500000), ('obsrvr', 'observer', 0xc440000)]:
+        require(label in regions and regions[label][0] == spmi[key] == address, f'SPMI {label} differs')
+    pmic = bus.child('qcom,pmk8350@0')
+    require(pmic and pmic.cells('reg') == [0, 0], 'expected PMK8350 USID 0')
+    sdam = pmic.child('sdam@7100')
+    require(sdam and 'qcom,spmi-sdam' in sdam.compatible() and sdam.cell('reg') == 0x7100, 'missing SDAM')
+    cell = sdam.child('restart@48')
+    reason = root.find('/soc/reboot_reason')
+    require(cell and cell.cells('reg') == [0x48, 1] and cell.cells('bits') == [1, 7] and
+            reason and reason.enabled() and 'qcom,reboot-reason' in reason.compatible() and
+            reason.strings('nvmem-cell-names') == ['restart_reason'] and
+            reason.cells('nvmem-cells') == [cell.cell('phandle')], 'unexpected bootloader restart cell')
+
+
 def check_fdt(path, board, soc):
     from Library import OcDeviceTreeLib, OcProfileLib
 
@@ -121,8 +143,7 @@ def check_fdt(path, board, soc):
     require(platform['io_base'] <= soc['clocks']['gcc'] and
             platform['io_base'] + platform['io_size'] >= domains[-1][0] + size,
             'I/O window must cover GCC through the last EPSS domain')
-    spmi = root.find(f"/soc/qcom,spmi@{soc['spmi']['cnfg']:x}")
-    require(spmi and spmi.cell('qcom,bus-id') == soc['spmi']['bus'], 'unexpected SPMI bus')
+    check_reboot_reason(root, soc['spmi'])
     clocks = soc['clocks']
     gdsc = root.find('/soc/qcom,gdsc@af09000')
     require(gdsc and gdsc.cell('reg') == clocks['dispcc'] + clocks['dispcc_mdss_gdscr'], 'MDSS GDSC differs')
