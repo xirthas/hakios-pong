@@ -5,8 +5,8 @@
 	soc = "sm8475";
 	description = "Nothing Phone (2)";
 
-	// The driver polls the PMIC inputs without reconfiguring them. phone_first keeps it off.
-	features = "buttons-pmic";
+	// phone_first keeps both drivers off until buttons=1 or touchscreen=1 is requested.
+	features = "buttons-pmic", "touch-goodix";
 
 	loader {
 		// /reserved-memory/splash_region, also the base exposed by SimpleFbDxe.
@@ -63,7 +63,9 @@
 		interrupt = <21>;
 		coordinates = <1080 2412>;
 		analog-supply = "ldoc3";
+		analog-millivolts = <2700>;
 		io-supply = "ldoc12";
+		io-shared;  // primary DSI vddio
 
 		// GCC branches and enable bits from gcc-waipio.c, wrapper 0, engine 4.
 		clocks = <0x27004 0x27008 0x274dc>;

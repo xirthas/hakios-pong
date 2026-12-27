@@ -78,9 +78,15 @@ def check_touch(root, touch):
     require(chip and 'goodix,brl-d' in chip.compatible(), 'expected Goodix Berlin D')
     for prop, field in [('avdd-supply', 'analog_supply'), ('iovdd-supply', 'io_supply')]:
         require(chip.cell(prop) in links, f'missing Goodix {prop}')
-        regulator = links[chip.cell(prop)][0]
+        regulator, node = links[chip.cell(prop)]
+        mv = touch['analog_millivolts'] if field == 'analog_supply' else 1800
+        require(node.cell('qcom,init-voltage') == 1000 * mv, f'Goodix {prop} voltage differs')
         supply = root.find(regulator.rsplit('/', 1)[0])
         require(supply.string('qcom,resource-name') == touch[field], f'Goodix {prop} differs')
+    display = root.find('/soc/qcom,dsi-display-primary')
+    require(touch.get('io_shared') and display and display.cell('vddio-supply') == chip.cell('iovdd-supply'),
+            'expected Goodix and DSI to share IOVDD')
+    require(chip.cell('reg') == 0 and chip.cell('goodix,irq-flags') == 2, 'expected SPI CS0 and falling edge IRQ')
     for prop, field in [('goodix,irq-gpio', 'interrupt'), ('goodix,reset-gpio', 'reset')]:
         require(chip.cells(prop)[1:2] == [touch[field]], f'{prop} differs')
     require([chip.cell('goodix,panel-max-' + axis) for axis in 'xy'] == touch['coordinates'],
@@ -172,6 +178,15 @@ def check_fdt(path, board, soc):
     clocks = soc['clocks']
     gdsc = root.find('/soc/qcom,gdsc@af09000')
     require(gdsc and gdsc.cell('reg') == clocks['dispcc'] + clocks['dispcc_mdss_gdscr'], 'MDSS GDSC differs')
+    # SPI power votes use the application processor's RPMh sequencer and the firmware command DB.
+    rpmh = soc['rpmh']
+    rsc = root.find('/soc/rsc@17a00000')
+    require(rsc and rsc.cell('qcom,drv-id') == 2 and rsc.strings('reg-names')[2:3] == ['drv-2'] and
+            rsc.regs(1, 1)[2:3] == [(rpmh['rsc'], 0x10000)] and rsc.cell('qcom,tcs-offset') == rpmh['tcs_offset'],
+            'RPMh application sequencer differs')
+    db = root.find('/reserved-memory/aop_cmd_db_region@80860000')
+    require(db and 'qcom,cmd-db' in db.compatible() and
+            db.regs(2, 2) == [(rpmh['cmd_db'], rpmh['cmd_db_size'])], 'RPMh command database differs')
     check_touch(root, board['touch'])
     print('FDT: panel, framebuffer, GIC, CPU, EPSS, SPMI, keys, RTC, TSENS, MDSS GDSC and Goodix OK', flush=True)
 
@@ -264,6 +279,8 @@ def main():
     socs, devices = boards.load()
     board = devices['pong']
     require(board['soc'] == 'sm8475', 'expected SM8475')
+    require('touch-goodix' in board['features'] and board['touch'].get('io_shared') and
+            board['touch'].get('analog_millivolts') == 2700, 'expected fixed Goodix and shared display rail')
     print('External package pong (sm8475) OK', flush=True)
     if args.dtb:
         check_fdt(args.dtb, board, socs['pong'])
