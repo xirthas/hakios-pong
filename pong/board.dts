@@ -38,6 +38,23 @@
 		restore = <1024>;
 		bytes = <2>;
 		byte-order = "msb-first";
+
+		// NT37705 timing-switch-command. Each string starts with the DSI
+		// data type. Keep long writes even for two-byte payloads.
+		// Both modes use the same PHY timings and lane rate. 90 Hz differs.
+		te-pin = <86>; // dsi-display-primary, qcom,platform-te-gpio
+		mode@0 {
+			hz = <60>;
+			interval = <2>;
+			commands = "15 2f 30", "39 6d 00 00", "15 5a 01",
+			           "39 f0 55 aa 52 08 00", "39 6f c5", "39 ba 00";
+		};
+		mode@1 {
+			hz = <120>;
+			interval = <1>;
+			commands = "15 2f 00", "15 5a 00", "39 f0 55 aa 52 08 00",
+			           "39 6f c5", "39 ba 10";
+		};
 	};
 
 	// PMK8350 PON_HLOS and PM8350 GPIO6 share SPMI bus 0.
