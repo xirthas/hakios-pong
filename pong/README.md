@@ -8,7 +8,7 @@
 | --- | --- |
 | `name`, `soc` | Android сообщает `Pong`, `A065`, `SM8475`, платформу `taro`. В FDT есть `qcom,cape`. В HakiOS имя пакета записано строчными буквами. |
 | `boot.fastboot-product` | Скрипт штатной прошивки `images/flash-stock.sh` ожидает `taro`. Загрузчик A065 подтвердил `product: taro` до запуска Mu. |
-| `loader.fb-base` | `/reserved-memory/splash_region` начинается с `0xb8000000`, длина `0x02b00000`. Совпадает с `Display Reserved` в карте UEFI. Для проверки в QEMU задан шаг 1080 пикселей (4320 байт на строку). GOP на A065 подтвердил разрешение 1080 × 2412 и адрес `0xb8000000`. Шаг строки в логе отсутствует. |
+| `loader.fb-base` | `/reserved-memory/splash_region` начинается с `0xb8000000`, длина `0x02b00000`. Совпадает с `Display Reserved` в карте UEFI. Для проверки в QEMU задан шаг 1080 пикселей (4320 байт на строку). GOP на A065 подтвердил разрешение 1080 × 2412 и адрес `0xb8000000`. Команда `getvar screen` в загрузчике и лог `MiniIOMobileFramebuffer` в XNU подтвердили шаг 4320 байт. |
 | `uefi` | [Конфигурация Mu-Silicium для Pong](https://github.com/xirthas/uefi-pong/blob/8cbcb170451c407c902ad0826e086e8b57eac6a2/Resources/Configs/pong.toml) задаёт FD по `0xa7100000`, размер `0x300000`, заголовок Android v4. В штатном `boot.img` версия тоже 4. |
 | `boot.cpus`, `bootargs` | Осознанный выбор для первого запуска. Одно ядро, вывод через существующий framebuffer, без управления частотами, питанием подсветки и накопителем. |
 

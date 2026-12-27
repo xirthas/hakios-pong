@@ -106,6 +106,25 @@ hakios-xnu-kernel/workbench/qemu_smp_test.sh "$XNU"
 
 В повторном тесте виртуального звука после выхода QEMU длины RIFF и data в WAV остались нулевыми, поэтому `tone_in_wav.py` отклонил файл. В 176400 байтах PCM за заголовком измерено 439,54 Гц в течение 1 с при заданных 440 Гц. Это результат для виртуального устройства. Физический аудиотракт Pong ещё не проверялся.
 
+## XNU на телефоне
+
+На A065 с B4.1-261014-1615 проверен запуск XNU 12377.121.6 из [резидентного USB-загрузчика](uefi/README.md#первый-запуск-на-a065). Для повторения нужен свежий сеанс `xnuloader` без предыдущих запусков ядра и без ранее отправленного системного диска. Подключите только Pong. Сначала проверьте `fastboot -s xnuloader getvar board`. Ожидается `pong`. Команды выполняются из родительского каталога репозиториев.
+
+```sh
+export HAKIOS_DEVICES="$(realpath hakios-pong)"
+export BENCH_KERNEL="$(realpath xnu-12377-hakios/BUILD/obj/mach.development.bcm2837)"
+hakios-xnu-kernel/tools/qemu-root.sh hakios-pong/build/test-root.img
+export BENCH_RAMDISK="$(realpath hakios-pong/build/test-root.img)"
+BENCH_BOARD=pong BENCH_DEFCONFIG=phone_first BENCH_CMDLINE=rd=md0 \
+    BENCH_SECS=60 BENCH_FOLLOW=2 BENCH_FOLLOW_KEEP=1 hakios-xnu-kernel/bench run
+```
+
+Команда `bench run` отправляет тестовый APFS-диск размером 4 МиБ в одном XNUP с ядром. Отдельная команда `bench ramdisk` здесь не нужна. Профиль и пакет платы задают `cpus=1 ufs_native=0 ufs_write=0`. При этом запуске итоговый лог стал доступен после возврата в загрузчик. Проверьте `hakios-xnu-kernel/logs/last.log`.
+
+В первом запуске планировщик зарегистрировал один процессор, а ядро определило плату `pong (Nothing Phone (2), sm8475)` с пустым списком функций. `MiniIOMobileFramebuffer` показал логический дисплей 1125 × 2436 на физической панели 1080 × 2412 с шагом строки 4320 байт. Логический размер задаёт тестовая идентификация. В UEFI до запуска XNU текстовая консоль 80 × 25 центрируется отдельно драйвером GraphicsConsoleDxe.
+
+Ядро смонтировало `md0`, выполнило тестовый `/sbin/launchd` с PID 1 и вывело приглашение оболочки. По истечении 60 секунд загрузчик сообщил `result: returned 18452 0`. Паники не было. Ранний поиск `interrupt-controller` и `cpu-debug-interface` сообщил об отсутствии узлов, затем инициализировался GICv3 с таймером PPI 27. Создание swap-файла не удалось. В логе есть три сообщения `hakios: user exception` перед приглашением оболочки. Обработчик в `osfmk/arm64/sleh.c` выводит их до завершения обработки исключений. Эти сообщения не помешали запуску PID 1.
+
 ## Граница проверки
 
 Перед запуском XNU на настоящем телефоне стоит учесть [задачи по UEFI и памяти](pong/README.md#перед-первым-запуском). Для временной загрузки подготовлен только `build/pong-usb.img` без ядра XNU. Не публикуйте DTB, файлы прошивки, IPSW и сгенерированную идентификацию устройства.
