@@ -4,30 +4,13 @@
 
 ## Исходники и инструменты
 
-Начните в каталоге, содержащем `hakios-pong` и `hakios-xnu-kernel`. Для упаковки нужен коммит ядра `9c00d365` или более новый с поддержкой v4. Используйте отдельную рабочую копию [uefi-pong](https://github.com/xirthas/uefi-pong/tree/8cbcb170451c407c902ad0826e086e8b57eac6a2). Сценарий изменяет в ней исходники и подмодуль Mu_Basecore. Внешнему пакету плат для генерации таблиц эта копия не нужна.
+Начните в каталоге, содержащем `hakios-pong` и `hakios-xnu-kernel`. Для упаковки нужен коммит ядра `9c00d365` или более новый с поддержкой v4. Проверенная версия [uefi-pong](https://github.com/xirthas/uefi-pong/tree/b7549724f87493ca7ed06ce0dbbc0282874d252a) — `b754972`. Для генерации таблиц плат прошивка не нужна.
 
-На Linux нужны Git, Python с venv и pip, make, clang, lld, LLVM, iasl из ACPICA и dtc. Для проверок пригодятся QEMU AArch64 и Android platform-tools. Первый этап требует доступа к сети.
+Для новой рабочей копии получите исходники и следуйте [инструкции подготовки Mu](https://github.com/xirthas/uefi-pong/blob/b7549724f87493ca7ed06ce0dbbc0282874d252a/README.md). На машине с уже подготовленной копией перейдите к повторной сборке.
 
 ```sh
-git init uefi-pong
-(
-    set -e
-    cd uefi-pong
-    git remote add origin https://github.com/xirthas/uefi-pong.git
-    git fetch --depth 1 origin 8cbcb170451c407c902ad0826e086e8b57eac6a2
-    git checkout --detach FETCH_HEAD
-    git submodule update --init --depth 1 --jobs 4
-    git -C Mu_Basecore submodule update --init --depth 1 --jobs 4 -- \
-        BaseTools/Source/C/BrotliCompress/brotli \
-        MdeModulePkg/Library/BrotliCustomDecompressLib/brotli \
-        MdeModulePkg/Universal/RegularExpressionDxe/oniguruma \
-        MdePkg/Library/BaseFdtLib/libfdt MdePkg/Library/MipiSysTLib/mipisyst \
-        SecurityPkg/DeviceSecurity/SpdmLib/libspdm
-    python3 -m venv .venv
-    . .venv/bin/activate
-    python -m pip install -r pip-requirements.txt
-    python Platforms/Nothing/pongPkg/DeviceBuild.py --update -t RELEASE
-)
+git clone https://github.com/xirthas/uefi-pong.git
+git -C uefi-pong checkout --detach b7549724f87493ca7ed06ce0dbbc0282874d252a
 ```
 
 Из [Device-Binaries](https://github.com/Project-Silicium/Device-Binaries/tree/8a0af9f69b01d126f016753f8909bf2d5b4ed3b0/pong) используется только каталог `pong/`. Допустима разреженная рабочая копия подмодуля. Источник драйверов указан как `Pong_V3.0-250506-1805`. На A065 с `B4.1-261014-1615` проверен путь до USB-загрузчика. Остальные драйверы требуют отдельных тестов.
@@ -43,6 +26,8 @@ python hakios-pong/uefi/build.py
 hakios-xnu-kernel/tools/boards.py doctor pong
 ```
 
+Сценарий сверяет адреса и размеры FD и XNUP, затем запускает `build_uefi.py -d pong --firmware-only` в соседнем репозитории. Прошивка собирается в `uefi-pong/Build/pongPkg/RELEASE_CLANGPDB/FV/`. Патчи Mu применяются к копиям пакетов в `uefi-pong/Build/MuOverlay/`. Подмодуль Microsoft остаётся без правок.
+
 Результат — `hakios-pong/build/pong-usb.img`. Сценарий также устанавливает `SILICIUM_UEFI.fd`, `BootShim.bin` и `device-tree.dtb` в `hakios-xnu-kernel/firmware/pong/uefi/`. Эти файлы, образ и vendor-драйверы не публикуются в Git.
 
 - В сборку входит Android DTB из `Resources/DTBs/pong.dts`. Его `qcom,msm-id` и `qcom,board-id` сверены с A065. Отдельное дерево Linux для DtPlatformDxe в выбранной ревизии отсутствует. Этот модуль, компоненты UniXNU, DarwinBoot и путь через initrd исключены из образа.
@@ -53,10 +38,9 @@ hakios-xnu-kernel/tools/boards.py doctor pong
 ## Проверки на ПК
 
 ```sh
-python3 hakios-pong/uefi/test_shim.py
-clang -Wall -Wextra -Werror -fsanitize=address,undefined \
-    hakios-pong/uefi/test_xnup.c -o hakios-pong/build/test-xnup
-ASAN_OPTIONS=detect_leaks=0 hakios-pong/build/test-xnup < hakios-pong/build/pong-usb.payload
+python3 uefi-pong/tests/test_shim.py hakios-pong/build/pong-usb.payload
+git -C uefi-pong status --short --ignore-submodules=none
+git -C uefi-pong/Mu_Basecore status --short
 ```
 
 QEMU исполняет собранный BootShim с тестовым FD и реальным XNUP. Тест сравнивает содержимое обеих областей, в том числе при перекрытии, и проверяет отказ на испорченных заголовках. C-тест использует тот же парсер, который компилируется в BootManagerLib. Для проверки самого загрузчика через OpenDuet есть [отдельный сценарий](../BUILDING.md#загрузчик-в-qemu). Эти тесты не исполняют Mu на SoC телефона.
