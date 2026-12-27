@@ -1,0 +1,87 @@
+/dts-v1/;
+
+/ {
+	name = "sm8475";
+	description = "Qualcomm Snapdragon 8+ Gen 1 (Cape)";
+
+	platform {
+		// HakiOS ranges window, from GCC to 0x20000000 exclusive. PCIe BARs are outside it.
+		io-base = <0x00100000>;
+		io-size = <0x1ff00000>;
+
+		// MPIDRs 0x000 through 0x700. CPU0-3 have the lowest capacity.
+		cores = <8>;
+		core-shift = <8>;
+		small-cores = <0x0f>;
+		psci = "smc";
+
+		// interrupt-controller@17100000 has one GICR region with eight 256 KiB slots.
+		gic-dist = <0x17100000>;
+		gic-redist = <0x17180000>;
+		gic-redist-size = <0x200000>;
+		gic-redist-stride = <0x40000>;
+		ufs = <0x01d84000>;
+	};
+
+	// Only freq-domain0..2 are EPSS windows. The pdmem registers are separate.
+	cpufreq {
+		domain-cores = <4 3 1>;
+		epss = <0x17d91000>;
+		epss-domain-size = <0x1000>;
+	};
+
+	thermal {
+		tsens = <0xc263000 0xc265000>;
+	};
+
+	pins {
+		// pinctrl@f000000 plus REG_BASE in pinctrl-cape.h.
+		tlmm = <0xf100000>;
+	};
+
+	clocks {
+		gcc = <0x100000>;
+		dispcc = <0xaf00000>;
+		// Cape uses the Waipio clock drivers. The core GDSC is at 0xaf09000.
+		gcc-disp-ahb-cbcr = <0x37004>;
+		dispcc-mdss-ahb-cbcr = <0x80a4>;
+		dispcc-mdss-gdscr = <0x9000>;
+	};
+
+	display {
+		// dsi-ctrl-0, reg-names dsi_ctrl and mdp_intf_base.
+		dsi0 = <0xae94000>;
+		intf1 = <0xae36000>;
+	};
+
+	spmi {
+		// Both buses share the arbiter core. cnfg selects the PMICs on bus 0.
+		bus = <0>;
+		ee = <0>;
+		cnfg = <0xc42d000>;
+		core = <0xc400000>;
+		channels = <0xc500000>;
+		observer = <0xc440000>;
+	};
+
+	rpmh {
+		cmd-db = <0x80860000>;
+		cmd-db-size = <0x20000>;
+		// apps_rsc uses drv-2.
+		rsc = <0x17a20000>;
+		tcs-offset = <0xd00>;
+	};
+
+	ipc {
+		ipcc = <0xed18000>;
+		aoss = <0xc300000>;
+		smem = <0x80900000>;
+		smem-size = <0x200000>;
+		// SMEM takes lock 3 in the TCSR mutex bank, stride 0x1000.
+		smem-lock = <0x1f43000>;
+	};
+
+	smmu {
+		apps = <0x15000000>;
+	};
+};

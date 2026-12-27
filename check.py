@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""Check the external Pong package against Android hardware data or in QEMU."""
+import argparse
+import gzip
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+OUT = HERE / 'build'
+PANEL = 'qcom,mdss_dsi_nt37705_visionox_amoled_120hz_cmd'
+WIDTH, HEIGHT, STRIDE = 1080, 2412, 1080  # GOP counts pixels, not bytes.
+PAYLOAD = 0xb0000000
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(f'pong: {message}')
+
+
+def check_payload(dtb, regs, chosen):
+    from Library import OcDuetLib
+
+    # Checking reserved-memory alone misses the gap between the low RAM banks on Cape.
+    end = PAYLOAD + OcDuetLib.PAYLOAD_MAX
+    require(any(base <= PAYLOAD and end <= base + size for base, size in regs.get('/memory', [])),
+            'the complete payload window must be inside one RAM bank')
+    reserved = [(name, base, size) for name, entries in regs.items() if name.startswith('/reserved-memory/')
+                for base, size in entries]
+    offset, = struct.unpack_from('>I', dtb, 16)
+    while True:
+        require(offset + 16 <= len(dtb), 'incomplete FDT reservation map')
+        base, size = struct.unpack_from('>QQ', dtb, offset)
+        if base == 0 and size == 0:
+            break
+        reserved.append(('/memreserve/', base, size))
+        offset += 16
+    if 'linux,initrd-start' in chosen.props or 'linux,initrd-end' in chosen.props:
+        require('linux,initrd-start' in chosen.props and 'linux,initrd-end' in chosen.props, 'incomplete initrd range')
+        start = int.from_bytes(chosen.props['linux,initrd-start'], 'big')
+        stop = int.from_bytes(chosen.props['linux,initrd-end'], 'big')
+        require(stop >= start, 'invalid initrd range')
+        reserved.append(('initrd', start, stop - start))
+    for name, base, size in reserved:
+        require(size == 0 or end <= base or base + size <= PAYLOAD, f'payload overlaps {name}')
+    print(f'FDT: payload [{PAYLOAD:#x}, {end:#x}) fits Android RAM map', flush=True)
+
+
+def check_clocks(source, clocks, touch):
+    import qupclocks
+
+    drivers = source / 'drivers/clk/qcom'
+    gcc = (drivers / 'gcc-waipio.c').read_text()
+    dispcc = (drivers / 'dispcc-waipio.c').read_text()
+    require(qupclocks.branch(gcc, 'gcc_disp_ahb_clk')[0] == clocks['gcc_disp_ahb_cbcr'], 'GCC AHB differs')
+    require(qupclocks.branch(dispcc, 'disp_cc_mdss_ahb_clk')[0] == clocks['dispcc_mdss_ahb_cbcr'],
+            'DISPCC AHB differs')
+    names = ('gcc_qupv3_wrap0_core_2x_clk', 'gcc_qupv3_wrap0_core_clk', 'gcc_qupv3_wrap_0_m_ahb_clk',
+             'gcc_qupv3_wrap_0_s_ahb_clk', 'gcc_qupv3_wrap0_s4_clk')
+    branches = [qupclocks.branch(gcc, name) for name in names]
+    require([halt for halt, _, _ in branches[2:]] == touch['clocks'], 'SPI clocks differ')
+    require({reg for _, reg, _ in branches} == {touch['vote_register']}, 'SPI vote register differs')
+    require([bit for _, _, bit in branches] == touch['votes'], 'SPI vote bits differ')
+    print('Android sources: GCC, DISPCC and QUP0 SE4 clocks OK', flush=True)
+
+
+def check_touch(root, touch):
+    # Follow the links instead of hard-coding the phandles assigned by this Android build.
+    links = {n.cell('phandle'): (path, n) for path, n in root.walk() if 'phandle' in n.props}
+    spi = root.find(f"/soc/spi@{touch['serial_engine']:x}")
+    require(spi and spi.enabled() and spi.cell('pinctrl-0') in links, 'missing SPI pins')
+    mux = links[spi.cell('pinctrl-0')][1].child('mux')
+    require(mux and mux.strings('pins') == [f'gpio{pin}' for pin in touch['bus_pins']], 'SPI pins differ')
+    chip = spi.child('goodix-berlin@0')
+    require(chip and 'goodix,brl-d' in chip.compatible(), 'expected Goodix Berlin D')
+    for prop, field in [('avdd-supply', 'analog_supply'), ('iovdd-supply', 'io_supply')]:
+        require(chip.cell(prop) in links, f'missing Goodix {prop}')
+        regulator = links[chip.cell(prop)][0]
+        supply = root.find(regulator.rsplit('/', 1)[0])
+        require(supply.string('qcom,resource-name') == touch[field], f'Goodix {prop} differs')
+    for prop, field in [('goodix,irq-gpio', 'interrupt'), ('goodix,reset-gpio', 'reset')]:
+        require(chip.cells(prop)[1:2] == [touch[field]], f'{prop} differs')
+    require([chip.cell('goodix,panel-max-' + axis) for axis in 'xy'] == touch['coordinates'],
+            'touch coordinates differ')
+
+
+def check_fdt(path, board, soc):
+    from Library import OcDeviceTreeLib, OcProfileLib
+
+    dtb = path.read_bytes()
+    root = OcDeviceTreeLib.parse_dtb(dtb)
+    require('qcom,cape' in root.compatible(), 'expected a Cape device tree')
+    regs = OcProfileLib.regs_by_path(root)
+    chosen = root.find('/chosen')
+    require(chosen and any(arg.split(':', 1)[0] == f'msm_drm.dsi_display0={PANEL}'
+                           for arg in chosen.string('bootargs').split()), 'unexpected active panel')
+    check_payload(dtb, regs, chosen)
+    splash = OcProfileLib.splash(root, regs)
+    require(splash and splash[0] == board['loader']['fb_base'] and splash[1] >= STRIDE * HEIGHT * 4,
+            'the framebuffer does not fit splash_region at the expected address')
+    panel = next((node for _, node in root.walk() if node.name == PANEL), None)
+    require(panel and any(n.cell('qcom,mdss-dsi-panel-width') == WIDTH and
+                          n.cell('qcom,mdss-dsi-panel-height') == HEIGHT for _, n in panel.walk()),
+            'expected a 1080x2412 Visionox timing')
+
+    platform = soc['platform']
+    gic = root.find('/soc/interrupt-controller@17100000')
+    require(gic and gic.regs(1, 1) == [(platform['gic_dist'], 0x10000),
+                                       (platform['gic_redist'], platform['gic_redist_size'])],
+            'unexpected GIC regions')
+    require(gic.cells('redistributor-stride') == [0, platform['gic_redist_stride']], 'unexpected GICR stride')
+    keys = ('cores', 'core_shift', 'small_cores', 'psci')
+    require(OcProfileLib.cpus(root) == {k: platform[k] for k in keys}, 'CPU topology or PSCI mismatch')
+    freq = soc['cpufreq']
+    size = freq['epss_domain_size']
+    domains = [(freq['epss'] + i * size, size) for i in range(len(freq['domain_cores']))]
+    require(regs.get('/soc/qcom,cpufreq-hw', [])[:len(domains)] == domains, 'EPSS domains differ')
+    require(platform['io_base'] <= soc['clocks']['gcc'] and
+            platform['io_base'] + platform['io_size'] >= domains[-1][0] + size,
+            'I/O window must cover GCC through the last EPSS domain')
+    spmi = root.find(f"/soc/qcom,spmi@{soc['spmi']['cnfg']:x}")
+    require(spmi and spmi.cell('qcom,bus-id') == soc['spmi']['bus'], 'unexpected SPMI bus')
+    clocks = soc['clocks']
+    gdsc = root.find('/soc/qcom,gdsc@af09000')
+    require(gdsc and gdsc.cell('reg') == clocks['dispcc'] + clocks['dispcc_mdss_gdscr'], 'MDSS GDSC differs')
+    check_touch(root, board['touch'])
+    print('FDT: panel, framebuffer, GIC, CPU, EPSS, SPMI, MDSS GDSC and Goodix wiring OK', flush=True)
+
+
+def smoke(kernel, board):
+    from Library import OcBootImageLib, OcDuetLib
+
+    # Use a public placeholder even if an identity from a private IPSW is already present.
+    loader = kernel / 'arch/arm64/boot'
+    identity = OUT / 'placeholder.h'
+    identity.write_bytes(subprocess.check_output([sys.executable, loader / 'mkidentity.py', '--placeholder']))
+    env = dict(os.environ, LOADER_OUT=str(OUT), LOADER_IDENTITY=str(identity),
+               LOADER_CFLAGS=f'-DPAYLOAD_BASE={PAYLOAD:#x}ULL -DPAYLOAD_MAX_SIZE={OcDuetLib.PAYLOAD_MAX:#x}ULL')
+    subprocess.run([loader / 'build.sh'], cwd=kernel, env=env, check=True)
+    duet = OcDuetLib.build(OUT / 'OpenDuet.bin').read_bytes()
+    efi = (OUT / 'loader.efi').read_bytes()
+    payload = OcBootImageLib.payload([('loader.efi', efi)])
+    fb = board['loader']['fb_base']
+    image = OcDuetLib.boot_image(duet, payload, b'', (fb, WIDTH, HEIGHT, STRIDE),
+                                 header_version=board['uefi']['header_version'], payload_base=PAYLOAD)
+    require(OcBootImageLib.header_version(image) == 4, 'expected a v4 Android boot header')
+    size, = struct.unpack_from('<I', image, 8)
+    # QEMU replaces ABL here. Only the decompressed arm64 image is passed to the emulator.
+    with tempfile.TemporaryDirectory() as work:
+        raw = Path(work) / 'kernel'
+        raw.write_bytes(gzip.decompress(image[4096:4096 + size]))
+        log = subprocess.check_output([
+            'qemu-system-aarch64', '-machine', 'virt,gic-version=3,virtualization=on', '-cpu', 'cortex-a76',
+            '-m', '2560M', '-accel', 'tcg', '-kernel', raw, '-display', 'none', '-serial', 'stdio',
+            '-monitor', 'none', '-no-reboot', '-nic', 'none'], timeout=30).replace(b'\r', b'')
+    (OUT / 'qemu.log').write_bytes(log)
+    # "no kernel" alone can also mean a malformed payload. Check the parsed entry first.
+    lines = iter(log.splitlines())
+    for line in (f'display {WIDTH} x {HEIGHT} at {fb:x}', 'platform pong',
+                 f"payload entry 'loader.efi' size {len(efi):x}", 'no kernel in payload'):
+        require(line.encode() in lines, f'missing or out of order: "{line}" in {OUT / "qemu.log"}')
+        print(f'QEMU: {line}')
+
+
+def check_xnu(kernel, board, xnu):
+    """Run our loader and phone_first arguments on virt's hardware, with the HakiOS test shell."""
+    import image
+    from Library import OcBootImageLib, OcDuetLib
+
+    binary = xnu.read_bytes()
+    require(b'\0pong\0' in binary, 'rebuild XNU with HAKIOS_DEVICES pointing to this repository')
+    cmdline = image.boot_arguments(board, 'phone_first') + ' rd=md0'
+    log = OUT / 'qemu-xnu.log'
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work) / 'root.img'
+        payload = Path(work) / 'virt.payload'
+        subprocess.run([kernel / 'tools/qemu-root.sh', root], check=True)
+        entries = [('loader.efi', (OUT / 'loader.efi').read_bytes()), ('kernel', binary), ('ramdisk', root.read_bytes())]
+        data = OcBootImageLib.payload(entries, cmdline)
+        require(len(data) <= OcDuetLib.PAYLOAD_MAX, 'the test XNUP is too large')
+        payload.write_bytes(data)
+        subprocess.run([kernel / 'tools/qemu-kernel.sh', '--image', payload, '--cpus', '1', '--no-devices',
+                        '--until', r'a shell on the console|panic\(', '--seconds', '60', '--log', log,
+                        '--type', 'sysctl hw.ncpu hw.activecpu hw.board.name kern.ostype\n'],
+                       env=dict(os.environ, QEMU_PAYLOAD_BASE=hex(PAYLOAD)), check=True)
+    output = log.read_bytes().replace(b'\r', b'')
+    require(b'panic(' not in output and b'a shell on the console' in output, f'XNU boot failed, see {log}')
+    for line in (b'hw.ncpu: 1', b'hw.activecpu: 1', b'hw.board.name: qemu-virt', b'kern.ostype: Darwin'):
+        require(line in output.splitlines(), f'missing {line!r} in {log}')
+    print('XNU: qemu-virt, phone_first, 1 active CPU, Darwin test shell OK')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--kernel', type=Path, default=HERE.parent / 'hakios-xnu-kernel')
+    parser.add_argument('--dtb', type=Path, help='private /sys/firmware/fdt dump from Pong')
+    parser.add_argument('--android-kernel', type=Path, help='Nothing kernel_sm8475 source directory')
+    parser.add_argument('--qemu', action='store_true', help='build and run a loader-only smoke test')
+    parser.add_argument('--xnu', type=Path, help='also boot this XNU kernel on qemu-virt with phone_first')
+    args = parser.parse_args()
+    kernel = args.kernel.resolve()
+    require((kernel / 'tools/boards.py').is_file(), 'pass the kernel checkout with --kernel')
+    os.environ['HAKIOS_DEVICES'] = str(HERE)
+    sys.path[:0] = [str(kernel / 'tools'), str(kernel / 'boot/opencore')]
+    import boards
+
+    found = next((p for p in boards.board_files() if p.parent.name == 'pong'), None)
+    require(found and found.resolve() == HERE / 'pong/board.dts', 'a local copy shadows this package')
+    socs, devices = boards.load()
+    board = devices['pong']
+    require(board['soc'] == 'sm8475', 'expected SM8475')
+    print('External package pong (sm8475) OK', flush=True)
+    if args.dtb:
+        check_fdt(args.dtb, board, socs['pong'])
+    if args.android_kernel:
+        check_clocks(args.android_kernel, socs['pong']['clocks'], board['touch'])
+    if args.qemu or args.xnu:
+        OUT.mkdir(exist_ok=True)
+        smoke(kernel, board)
+    if args.xnu:
+        check_xnu(kernel, board, args.xnu)
+
+
+if __name__ == '__main__':
+    main()

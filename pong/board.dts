@@ -1,0 +1,59 @@
+/dts-v1/;
+
+/ {
+	name = "pong";
+	soc = "sm8475";
+	description = "Nothing Phone (2)";
+
+	// First boot uses the framebuffer left by the firmware. No peripheral driver yet.
+	features = <>;
+
+	loader {
+		// /reserved-memory/splash_region, also the base exposed by SimpleFbDxe.
+		fb-base = <0xb8000000>;
+	};
+
+	// Mu-Silicium's Resources/Configs/pong.toml. The FD is a separate build.
+	uefi {
+		fd-base = <0xa7100000>;
+		fd-size = <0x300000>;
+		header-version = <4>;
+	};
+
+	boot {
+		// Expected ABL product. Android identifies the device as Pong.
+		fastboot-product = "taro";
+		cpus = <1>;
+		bootargs = "-v", "systrace=1", "gpu=0", "fb_scan=0", "backlight=0",
+		           "thermal=0", "rtc=0", "ufs_native=0", "ufs_write=0";
+	};
+
+	// PMK8350 PON_HLOS and PM8350 GPIO6 share SPMI bus 0.
+	buttons {
+		pon = <0x013>;
+		volume-up = <0x18d>;
+	};
+
+	// PM8350C on the same bus, slave 2.
+	torch {
+		flash = <0x2ee>;
+		alarm = <0x20a>;
+	};
+
+	// Goodix Berlin D on QUP0 SE4. AVDD comes from L3C, IOVDD shares L12C
+	// with the panel. There are no vendor ID straps in the board description.
+	touch {
+		serial-engine = <0x990000>;
+		bus-pins = <16 17 18 19>;
+		reset = <20>;
+		interrupt = <21>;
+		coordinates = <1080 2412>;
+		analog-supply = "ldoc3";
+		io-supply = "ldoc12";
+
+		// GCC branches and enable bits from gcc-waipio.c, wrapper 0, engine 4.
+		clocks = <0x27004 0x27008 0x274dc>;
+		votes = <9 8 6 7 14>;
+		vote-register = <0x62008>;
+	};
+};

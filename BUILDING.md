@@ -1,0 +1,109 @@
+# Проверка пакета Pong
+
+Команды выполняются из каталога, где рядом лежат `hakios-pong` и `hakios-xnu-kernel`. Для проверки схемы нужен Python 3.12 или новее. Для теста загрузчика также нужны `clang`, `lld-link`, `ld.lld`, `llvm-objcopy` и `qemu-system-aarch64`.
+
+## Внешний пакет
+
+```sh
+export HAKIOS_DEVICES="$(realpath hakios-pong)"
+python3 hakios-pong/check.py
+make -C hakios-xnu-kernel boards
+hakios-xnu-kernel/tools/boards.py doctor pong
+hakios-xnu-kernel/tools/boards.py status pong
+```
+
+Переменная задаётся абсолютным путём, потому что скрипты меняют рабочий каталог. Таблицы создаются в `hakios-xnu-kernel/build/boards/`. При отсутствии прошивки `doctor` укажет на три недостающих файла Mu-Silicium. Доступность функции в `status` означает, что хватает полей для генерации кода. Совместимость с электроникой проверяется отдельно.
+
+Вместо переменной можно импортировать пакет в другую рабочую копию ядра.
+
+```sh
+hakios-xnu-kernel/tools/device.py add pong --from ./hakios-pong
+hakios-xnu-kernel/tools/device.py list
+# После редактирования исходного пакета
+hakios-xnu-kernel/tools/device.py update pong
+```
+
+Импорт создаёт локальную копию в `arch/arm64/boot/dts/pong/` и метку `.from`. Она имеет приоритет над `HAKIOS_DEVICES`. Если обнаружена такая копия, `check.py` останавливается, чтобы не проверить устаревшие файлы. Сам импорт можно проверять через `tools/boards.py check`. Оба способа работают на чистом `common` с коммита `af2c2899`.
+
+## Сверка с Android
+
+Следующие две команды нужны только для нового снимка с одного подключённого телефона. Дерево и параметры загрузки могут содержать идентификаторы устройства. Хранить их следует за пределами репозиториев.
+
+```sh
+(umask 077 && mkdir -p local && adb exec-out su -c 'cat /sys/firmware/fdt' > local/pong.dtb)
+(umask 077 && dtc -q -I dtb -O dts -o local/pong.dts local/pong.dtb)
+```
+
+Для уже снятого дерева достаточно выполнить проверки.
+
+```sh
+export HAKIOS_DEVICES="$(realpath hakios-pong)"
+python3 hakios-pong/check.py --dtb local/pong.dtb --android-kernel ../kernel/kernel_sm8475
+hakios-xnu-kernel/tools/boards.py compare pong --dts local/pong.dts \
+    --panel qcom,mdss_dsi_nt37705_visionox_amoled_120hz_cmd
+```
+
+На проверенном A065 с исправленным разбором Qualcomm DTS результат `compare` — 39 совпадений, 0 расхождений и 21 поле, которое команда не извлекла. На чистом `af2c2899` возможны ложные расхождения по EPSS и TLMM. `check.py` читает бинарное дерево отдельно, в том числе проверяет карту RAM, активную панель, GICR, SPMI и ссылки на регуляторы Goodix. Аргумент `--android-kernel` дополнительно сверяет регистры дисплея и тактирование SPI с исходниками Nothing через `tools/qupclocks.py`. Оба аргумента можно использовать независимо. Основания для остальных значений приведены в [описании платы](pong/README.md).
+
+## Загрузчик в QEMU
+
+```sh
+python3 hakios-pong/check.py --qemu
+# Либо тот же тест вместе с проверкой частного снимка Android
+python3 hakios-pong/check.py --dtb local/pong.dtb --qemu
+```
+
+Сценарий собирает OpenDuet и `loader.efi` с тестовой идентификацией, упаковывает XNUP только с загрузчиком и проверяет заголовок Android v4. QEMU получает распакованную часть arm64. Эта проверка не моделирует ABL, UEFI телефона, дисплейный контроллер или USB. Дамп DTB используется только для сверки на хосте. Сценарий не вызывает ADB и fastboot.
+
+Ожидаемые строки в `hakios-pong/build/qemu.log` идут в таком порядке.
+
+```text
+display 1080 x 2412 at b8000000
+platform pong
+payload entry 'loader.efi' size …
+no kernel in payload
+```
+
+Последняя строка завершает тест. Статическая надпись POCO X5 Pro в шапке консоли из `arch/arm64/boot/src/console.c` не участвует в выборе платы.
+
+## XNU в QEMU
+
+Это отдельный тест пункта 6 из `Documentation/porting-checklist.md`. Для Linux нужны зависимости и SDK из `Documentation/building.md`, а также прошивка EDK II для QEMU AArch64. Здесь предполагается, что заголовки iPhoneOS 16.5 лежат в `local/sdks/`.
+
+```sh
+export HAKIOS_DEVICES="$(realpath hakios-pong)"
+export DARWIN_SDK="$(realpath local/sdks/iPhoneOS16.5.sdk)"
+make -C hakios-xnu-kernel kernel-check
+python3 hakios-pong/check.py --xnu xnu-12377-hakios/BUILD/obj/mach.development.bcm2837
+make -C hakios-xnu-kernel qemu
+```
+
+`--xnu` сначала выполняет проверку загрузчика, затем запускает XNU с тем же `loader.efi`, адресом XNUP `0xb0000000` и параметрами профиля `phone_first` для Pong. Второй запуск использует EDK II, виртуальное оборудование `qemu-virt`, один CPU и временный тестовый APFS-диск из `tools/qemu-root.sh`. В нём `/sbin/launchd` — тестовая программа HakiOS. В `hakios-pong/build/qemu-xnu.log` должны быть `hw.activecpu: 1`, `hw.board.name: qemu-virt` и `kern.ostype: Darwin`.
+
+Полный `make qemu` — отдельная проверка проекта. При сбое первого сценария Make пропустит остальные. Их можно запустить независимо.
+
+```sh
+XNU=xnu-12377-hakios/BUILD/obj/mach.development.bcm2837
+hakios-xnu-kernel/workbench/qemu_post_test.sh "$XNU"
+hakios-xnu-kernel/workbench/qemu_smp_test.sh "$XNU"
+```
+
+Для контрольной сборки использованы clang и lld 23.1.7, `iPhoneOS16.5.sdk` из `theos/sdks` на `4e758fde` и XNU `12377.121.6`. Это сборка LLVM для проверки на хосте. Перед загрузкой на физическом устройстве требуется отдельно проверить компоновку и выбранный путь UEFI.
+
+## Результаты контрольной сборки
+
+| Проверка | Результат |
+| --- | --- |
+| Импорт и генерация | Сравнение всех трёх таблиц побайтно прошло между внешней сборкой, импортом в чистую копию `af2c2899` и сборкой XNU. |
+| Тесты инструментов | 101 для плат, 23 для пакетов, 10 для mkboot, 30 для образов. Все 164 прошли. |
+| `make check` и `make test` | В чистом и рабочем деревьях одинаковые ошибки ссылок на отсутствующие файлы `components/metal`, рассинхронизация справки boot-args, 8 неудачных Python-тестов и ошибки компиляции хостовых тестов Adreno и UFS. |
+| XNU и XNUP | `make kernel-check` и `tools/image.py verify` для временного пакета `phone_first` прошли. В тесте `check.py --xnu` оболочка подтвердила одно активное ядро и плату `qemu-virt`. |
+| Встроенные проверки XNU | `qemu_post_test.sh` выполнил 34 теста, прошли все 1345 проверок. |
+| Многопроцессорный режим | В `qemu_smp_test.sh` прошли 8 из 10 проверок, включая четыре активных CPU, параллельные потоки и блокировки. Два условия ищут прежние строки `all started` для 1 и 4 CPU. Сейчас `drivers/iokit/GenericARMPE.cpp` отправляет другую строку через `loader_log_line`. |
+| Полный `make qemu` | Первый сценарий прошёл 107 из 110 проверок. Не прошли поиск прежнего сообщения про второй CPU, проверка звукового файла и расширенных атрибутов. Повторный запуск в отдельной виртуальной машине подтвердил `hw.activecpu: 2`, значение атрибута `green` и `ENOATTR` после повторного удаления. |
+
+В повторном тесте виртуального звука после выхода QEMU длины RIFF и data в WAV остались нулевыми, поэтому `tone_in_wav.py` отклонил файл. В 176400 байтах PCM за заголовком измерено 439,54 Гц в течение 1 с при заданных 440 Гц. Это результат для виртуального устройства. Физический аудиотракт Pong ещё не проверялся.
+
+## Граница проверки
+
+Для первого запуска на настоящем телефоне остаются [задачи по UEFI и памяти](pong/README.md#перед-первым-запуском). Ни один файл в `build/` сам по себе не является готовым образом для телефона. Не публикуйте DTB, файлы прошивки, IPSW и сгенерированную идентификацию устройства.

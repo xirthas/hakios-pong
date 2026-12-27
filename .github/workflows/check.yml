@@ -1,0 +1,34 @@
+name: Pong device package
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: hakios-pong
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: xirthas/hakios-xnu-kernel
+          ref: af2c28996adea7dabcc63fe323a8170e1e8b9dd3
+          path: hakios-xnu-kernel
+          persist-credentials: false
+      - name: Validate the external directory
+        run: |
+          export HAKIOS_DEVICES="$GITHUB_WORKSPACE/hakios-pong"
+          python3 hakios-pong/check.py
+          hakios-xnu-kernel/tools/boards.py check
+          hakios-xnu-kernel/tools/boards.py gen --out "$RUNNER_TEMP/external"
+      - name: Verify that importing produces the same tables
+        run: |
+          hakios-xnu-kernel/tools/device.py add pong --from ./hakios-pong
+          hakios-xnu-kernel/tools/boards.py check
+          hakios-xnu-kernel/tools/boards.py gen --out "$RUNNER_TEMP/imported"
+          diff -ru "$RUNNER_TEMP/external" "$RUNNER_TEMP/imported"
