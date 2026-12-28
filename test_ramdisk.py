@@ -101,6 +101,16 @@ class TestRoot(unittest.TestCase):
         with self.assertRaises(ValueError):
             ramdisk.build([], torch_test=True, display_test=True)
 
+    def test_battery_probe(self):
+        self.enterContext(patch.object(ramdisk, 'OUTPUT', self.image))
+        self.image = self.root / 'battery-test.img'
+        ramdisk.build([], battery_test=True)
+        probe = self.contents()
+        self.assertNotIn('/fw', probe)
+        self.assertIn(b'kern.hakios.battery_soc_estimated', probe['/sbin/launchd'][1])
+        self.assertNotIn(b'/dev/hakios-torch', probe['/sbin/launchd'][1])
+        self.assertFalse((self.root / 'test.img').exists())
+
     def test_bad_input_preserves_last_image(self):
         self.image.write_bytes(b'previous image')
         (self.fw / 'link').symlink_to(self.image)

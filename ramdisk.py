@@ -64,9 +64,11 @@ def test_builder(tmp, test):
     return script
 
 
-def build(names, output=None, *, cpu_test=False, display_test=False, haptic_test=False, torch_test=False):
+def build(names, output=None, *, cpu_test=False, display_test=False, haptic_test=False, torch_test=False,
+          battery_test=False):
     tests = [name for name, enabled in [('cpu-test', cpu_test), ('display-test', display_test),
-                                         ('haptic-test', haptic_test), ('torch-test', torch_test)] if enabled]
+                                         ('haptic-test', haptic_test), ('torch-test', torch_test),
+                                         ('battery-test', battery_test)] if enabled]
     if len(tests) > 1:
         raise ValueError('choose one RAM disk test')
     test = tests[0] if tests else None
@@ -119,6 +121,8 @@ if __name__ == '__main__':
     parser.add_argument('--fw', action='append', default=[], metavar='FILE',
                         help=f'include one file relative to {FW}, repeatable')
     tests = parser.add_mutually_exclusive_group()
+    tests.add_argument('--battery-test', action='store_true',
+                       help='sample battery sysctls three times before starting the shell')
     tests.add_argument('--torch-test', action='store_true',
                        help='build torch-test.img to request two low torch levels and switch off')
     tests.add_argument('--haptic-test', action='store_true',
@@ -130,6 +134,6 @@ if __name__ == '__main__':
     args = parser.parse_args()
     try:
         build(args.fw, cpu_test=args.cpu_test, display_test=args.display_test,
-              haptic_test=args.haptic_test, torch_test=args.torch_test)
+              haptic_test=args.haptic_test, torch_test=args.torch_test, battery_test=args.battery_test)
     except (OSError, ValueError, apfs.ApfsError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
