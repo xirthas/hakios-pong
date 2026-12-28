@@ -172,7 +172,11 @@ def check_fdt(path, board, soc):
     # Rebuild the Qualcomm headers. Only independent LP writes to VC0 without waits or ACK.
     timings = {n.cell('qcom,mdss-dsi-panel-framerate'): n for _, n in panel.walk()
                if n.name.startswith('timing@')}
-    phy = None
+    # Android has a separate PHY preset for timing@1 even though its lane
+    # clock is unchanged. Check both presets explicitly. XNU keeps the
+    # working firmware link for command-mode transfers.
+    base_phy = bytes.fromhex('00 24 09 09 1a 24 09 09 09 02 04 00 1e 0e')
+    phy = {60: base_phy, 90: bytes.fromhex('00 1c 07 07 17 21 07 07 08 02 04 00 18 0c'), 120: base_phy}
     for mode in light['modes']:
         hz = mode['hz']
         t = timings.get(hz)
@@ -180,8 +184,8 @@ def check_fdt(path, board, soc):
                 t.cell('qcom,mdss-dsi-panel-width') == WIDTH and t.cell('qcom,mdss-dsi-panel-height') == HEIGHT,
                 f'unexpected DSI link for {hz} Hz')
         current = t.props.get('qcom,mdss-dsi-panel-phy-timings')
-        require(current and phy in (None, current), 'timing change would require new DSI PHY settings')
-        phy = current
+        require(current == phy[hz] and t.cells('qcom,dsi-dyn-clk-list') == [897000000],
+                f'unexpected PHY or dynamic clock table for {hz} Hz')
         packets = bytearray()
         for cmd in mode['commands']:
             packet = bytes.fromhex(cmd)
@@ -242,7 +246,7 @@ def check_fdt(path, board, soc):
     require(db and 'qcom,cmd-db' in db.compatible() and
             db.regs(2, 2) == [(rpmh['cmd_db'], rpmh['cmd_db_size'])], 'RPMh command database differs')
     check_touch(root, board['touch'])
-    print('FDT: panel, framebuffer, GIC, CPU, EPSS, RPMh, SPMI, keys, RTC, TSENS, DISPCC, DCS brightness, 60/120 Hz and Goodix OK', flush=True)
+    print('FDT: panel, framebuffer, GIC, CPU, EPSS, RPMh, SPMI, keys, RTC, TSENS, DISPCC, DCS brightness, 60/90/120 Hz and Goodix OK', flush=True)
 
 
 def build_loader(kernel):
@@ -348,8 +352,8 @@ def main():
     require(light.get('type') == 'dcs' and light['panel_mode'] == 'command' and light['bytes'] == 2 and
             light['byte_order'] == 'msb-first' and light['min'] <= light['restore'] <= light['max'] < 4080,
             'expected a two-byte DCS brightness range below HBM')
-    require({m['hz']: m.get('interval') for m in light.get('modes', [])} == {60: 2, 120: 1} and
-            light.get('te_pin') == 86, 'expected fixed 60 and 120 Hz modes with TE feedback')
+    require({m['hz']: m.get('interval') for m in light.get('modes', [])} == {60: 2, 90: 1, 120: 1} and
+            light.get('te_pin') == 86, 'expected fixed 60, 90 and 120 Hz modes with TE feedback')
     print('External package pong (sm8475) OK', flush=True)
     if args.dtb:
         check_fdt(args.dtb, board, socs['pong'])
