@@ -430,7 +430,8 @@ def main():
             board['adsp']['firmware'] == 'fw', 'expected GPR, battery properties and separate SLPI')
     for dsp, base, size in (('adsp', 0x85700000, 0x02800000), ('slpi', 0x88000000, 0x01900000)):
         require((board[dsp]['memory'], board[dsp]['memory_size']) == (base, size), f'{dsp} memory differs')
-    require(board['slpi'].get('stream_mask') == 3, 'expected only accelerometer and gyro subscriptions')
+    require(board['slpi'].get('als_start_delay_ms') == 10000, 'expected a guarded first ALS subscription')
+    require(board['slpi'].get('stream_mask') == 0x0b, 'expected accelerometer, gyro and ambient light subscriptions')
     require(board['slpi'].get('fastrpc_stream') == 0x541 and board['slpi'].get('fastrpc_iova') == 0x80000000,
             'expected SLPI FastRPC on the first sdsprpc-smd stream')
     require('battery-uefi' in board['features'] and loader.get('uefi_charger') and

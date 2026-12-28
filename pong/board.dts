@@ -26,8 +26,10 @@
 		// First non-secure sdsprpc-smd session (compute_cb13) for sensorspd.
 		fastrpc-stream = <0x541>;
 		fastrpc-iova = <0x80000000>;
-		// LSM6DSO only. Starting ambient_light crashed sensorspd twice.
-		stream-mask = <0x03>;
+		// LSM6DSO and STK3BCX ambient light with the timestamped registry snapshot.
+		stream-mask = <0x0b>;
+		// Defer the initial light request while the sensor domain settles.
+		als-start-delay-ms = <10000>;
 	};
 
 	loader {

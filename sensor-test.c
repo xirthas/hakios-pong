@@ -17,21 +17,36 @@ sensor_test(void)
 {
 	const char *key = "kern.hakios.motion";
 	uint64_t saved;
-	if (!sysctl_number("kern.hakios.sensors_wanted", &saved) || request(0)) {
+	if (!sysctl_number("kern.hakios.sensors_wanted", &saved)) {
 		say("sensor-test: cannot select streams\n");
 		return;
 	}
-	/* Exercise the two LSM6DSO streams, then restore the normal request mask. */
+	/* Keep the initial ALS request during discovery, then stop and
+	 * restart it while both LSM6DSO streams continue to run. */
+	const uint32_t inertial = (1u << HAKIOS_MOTION_ACCEL) | (1u << HAKIOS_MOTION_GYRO);
+	const uint32_t light = 1u << HAKIOS_MOTION_LIGHT;
 	unsigned ready = 0;
+	uint32_t before = 0, paused = 0;
+	int restarted = 0, passed = 0;
 	for (unsigned i = 0; i < 110; i++) {
 		struct hakios_motion m;
 		size_t bytes = sizeof(m);
 		sleep_us(1000000);
 		if (syscall6(SYS_sysctlbyname, (long)key, (long)length(key), (long)&m, (long)&bytes, 0, 0) ||
 		    bytes != sizeof(m) || m.version != HAKIOS_MOTION_VERSION) break;
-		if (m.found & 1) ready++;
-		if (ready == 4 && request(3)) break;
-		if (ready && ready % 5 == 0) {
+		if ((m.found & (inertial | light)) != (inertial | light)) continue;
+		ready++;
+		uint32_t count = m.sample[HAKIOS_MOTION_LIGHT].count;
+		if (ready == 18) {
+			before = count;
+			if (request(inertial)) break;
+		}
+		if (ready == 21) paused = count;
+		if (ready == 25) {
+			if (!before || count != paused || (m.streaming & light) || request(inertial | light)) break;
+		}
+		if (ready > 25 && count > paused && (m.streaming & light)) restarted = 1;
+		if (ready % 5 == 0) {
 			char line[256];
 			size_t at = append(line, 0, sizeof(line), "sensor-test: found=");
 			at = append_number(line, at, sizeof(line), m.found);
@@ -42,11 +57,24 @@ sensor_test(void)
 				at = append(line, at, sizeof(line), " ");
 				at = append_number(line, at, sizeof(line), m.sample[j].count);
 			}
+			char source[48];
+			uint64_t mlx;
+			if (sysctl_string("hw.backlight.als", source, sizeof(source)) &&
+			    sysctl_number("hw.backlight.lux", &mlx)) {
+				at = append(line, at, sizeof(line), " ALS=");
+				at = append(line, at, sizeof(line), source);
+				at = append(line, at, sizeof(line), " mlx=");
+				at = append_number(line, at, sizeof(line), mlx);
+			}
 			append(line, at, sizeof(line), "\n");
 			say(line);
 		}
-		if (ready >= 35) break;
+		if (ready == 45) {
+			passed = restarted && (m.streaming & (inertial | light)) == (inertial | light);
+			break;
+		}
 	}
+	say(passed ? "sensor-test: ALS startup, pause and restart OK\n" : "sensor-test: ALS sequence incomplete\n");
 	if (request((uint32_t)saved)) say("sensor-test: cannot restore requested streams\n");
 }
 void start_with_stack(long *stack);
