@@ -67,6 +67,22 @@ def check_clocks(source, clocks, touch):
     print('Android sources: GCC, DISPCC and QUP0 SE4 clocks OK', flush=True)
 
 
+def check_haptic(root, motor):
+    bus = root.find('/soc/i2c@88c000')
+    require(bus and bus.enabled() and 'qcom,i2c-geni' in bus.compatible(), 'missing QUP SE18')
+    pins = next((node for _, node in root.walk() if 'phandle' in node.props and
+                 node.cell('phandle') == bus.cell('pinctrl-0')), None)
+    mux = pins.child('mux') if pins else None
+    require(mux and mux.string('function') == 'qup18' and
+            mux.strings('pins') == [f"gpio{motor[k]}" for k in ('sda', 'scl')], 'haptic I2C pins differ')
+    chip = bus.child('haptic_hv@5A') or bus.child('haptic_hv@5a')
+    require(chip and chip.enabled() and 'awinic,haptic_hv' in chip.compatible() and
+            chip.cell('reg') == 0x5a and chip.cell('f0_pre') == 1700, 'expected Awinic at 0x5a, 170 Hz')
+    tlmm = root.find('/soc/pinctrl@f000000')
+    for prop, field in [('reset-gpio', 'reset'), ('irq-gpio', 'interrupt')]:
+        require(tlmm and chip.cells(prop) == [tlmm.cell('phandle'), motor[field], 0], f'haptic {prop} differs')
+
+
 def check_touch(root, touch):
     # Follow the links instead of hard-coding the phandles assigned by this Android build.
     links = {n.cell('phandle'): (path, n) for path, n in root.walk() if 'phandle' in n.props}
@@ -245,8 +261,9 @@ def check_fdt(path, board, soc):
     db = root.find('/reserved-memory/aop_cmd_db_region@80860000')
     require(db and 'qcom,cmd-db' in db.compatible() and
             db.regs(2, 2) == [(rpmh['cmd_db'], rpmh['cmd_db_size'])], 'RPMh command database differs')
+    check_haptic(root, board['haptic'])
     check_touch(root, board['touch'])
-    print('FDT: panel, framebuffer, GIC, CPU, EPSS, RPMh, SPMI, keys, RTC, TSENS, DISPCC, DCS brightness, 60/90/120 Hz and Goodix OK', flush=True)
+    print('FDT: panel, framebuffer, GIC, CPU, EPSS, RPMh, SPMI, keys, RTC, TSENS, DISPCC, DCS brightness, 60/90/120 Hz, Awinic and Goodix OK', flush=True)
 
 
 def build_loader(kernel):
@@ -348,6 +365,10 @@ def main():
     require({'cpufreq-epss', 'ddr-rpmh', 'display-scan'} <= set(board['features']), 'expected EPSS, DDR and display scan')
     require('touch-goodix' in board['features'] and board['touch'].get('io_shared') and
             board['touch'].get('analog_millivolts') == 2700, 'expected fixed Goodix and shared display rail')
+    motor = board.get('haptic', {})
+    require('haptic-aw86927' in board['features'] and motor.get('firmware') == 'haptic_ram.bin' and
+            motor.get('loop_waveform') == 4 and motor.get('keep_f0'),
+            'expected an AW86927 bank with three taps, a loop and a per-unit trim')
     light = board.get('backlight', {})
     require(light.get('type') == 'dcs' and light['panel_mode'] == 'command' and light['bytes'] == 2 and
             light['byte_order'] == 'msb-first' and light['min'] <= light['restore'] <= light['max'] < 4080,

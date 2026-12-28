@@ -6,7 +6,7 @@
 	description = "Nothing Phone (2)";
 
 	// phone_first leaves each of these drivers off until explicitly requested.
-	features = "buttons-pmic", "touch-goodix", "ddr-rpmh", "cpufreq-epss", "display-scan";
+	features = "buttons-pmic", "touch-goodix", "ddr-rpmh", "cpufreq-epss", "display-scan", "haptic-aw86927";
 
 	loader {
 		// /reserved-memory/splash_region, also the base exposed by SimpleFbDxe.
@@ -26,6 +26,18 @@
 		cpus = <1>;
 		bootargs = "-v", "systrace=1", "gpu=0", "fb_scan=0", "backlight=0",
 		           "thermal=0", "rtc=0", "ufs_native=0", "ufs_write=0";
+	};
+
+	// AW86927 at 0x5a on QUP SE18. Android uses entries 1..3 for
+	// short effects and repeats 4. Keep each motor's trim out of the DTS.
+	haptic {
+		sda = <68>;
+		scl = <69>;
+		reset = <99>;
+		interrupt = <51>;
+		firmware = "haptic_ram.bin";
+		loop-waveform = <4>;
+		keep-f0;  // ABL leaves the chip out of reset with a fresh trim in 0x79.
 	};
 
 	// Visionox NT37705. Keep manual brightness below the Android HBM threshold
