@@ -177,6 +177,32 @@ def check_monitors(root, board, soc):
                 and node.cell('#qcom,sensors') == 16, f'TSENS at {addr:#x} differs')
 
 
+def check_dsps(root, board, regs):
+    ipcc = root.find('/soc/qcom,ipcc@ed18000')
+    require(ipcc and ipcc.cell('phandle'), 'missing IPCC mailbox')
+    for dsp, addr, compatible, peer, pid, client, smem in (
+            ('adsp', '03000000', 'qcom,cape-adsp-pas', 'adsp', 2, 3, [443, 429]),
+            ('slpi', '02400000', 'qcom,waipio-slpi-pas', 'dsps', 3, 4, [481, 430])):
+        start, size = board[dsp]['memory'], board[dsp]['memory_size']
+        path = f'/reserved-memory/{dsp}_region@{start:x}'
+        region = root.find(path)
+        remote = root.find(f'/soc/remoteproc-{dsp}@{addr}')
+        require(region and 'no-map' in region.props and regs.get(path) == [(start, size)] and
+                remote and compatible in remote.compatible() and region.cell('phandle') and
+                remote.cells('memory-region') == [region.cell('phandle')], f'{dsp} PAS or reservation differs')
+        edge = remote.child('glink-edge')
+        smp = root.find('/soc/qcom,smp2p-' + peer)
+        for node, signal in ((edge, 0), (smp, 2)):
+            require(node and node.cell('qcom,remote-pid') == pid and
+                    node.cells('mboxes') == [ipcc.cell('phandle'), client, signal], f'{dsp} IPC differs')
+        require(smp.cells('qcom,smem') == smem, f'{dsp} SMP2P items differ')
+        channels = {n.string('qcom,glink-channels') for _, n in edge.walk() if 'qcom,glink-channels' in n.props}
+        require('IPCRTR' in channels, f'{dsp} lacks IPCRTR')
+        if dsp == 'adsp':
+            require({'adsp_apps', 'PMIC_RTR_ADSP_APPS'} <= channels and edge.child('qcom,gpr'),
+                    'expected ADSP GPR and battery channels')
+
+
 def check_fdt(path, board, soc):
     from Library import OcDeviceTreeLib, OcProfileLib
 
@@ -188,6 +214,7 @@ def check_fdt(path, board, soc):
     require(chosen and any(arg.split(':', 1)[0] == f'msm_drm.dsi_display0={PANEL}'
                            for arg in chosen.string('bootargs').split()), 'unexpected active panel')
     check_payload(dtb, regs, chosen)
+    check_dsps(root, board, regs)
     splash = OcProfileLib.splash(root, regs)
     require(splash and splash[0] == board['loader']['fb_base'] and splash[1] >= STRIDE * HEIGHT * 4,
             'the framebuffer does not fit splash_region at the expected address')
@@ -285,7 +312,7 @@ def check_fdt(path, board, soc):
             db.regs(2, 2) == [(rpmh['cmd_db'], rpmh['cmd_db_size'])], 'RPMh command database differs')
     check_haptic(root, board['haptic'])
     check_touch(root, board['touch'])
-    print('FDT: panel, framebuffer, GIC, CPU, EPSS, RPMh, SPMI, keys, RTC, TSENS, DISPCC, DCS brightness, 60/90/120 Hz, Awinic, PM8350C torch and Goodix OK', flush=True)
+    print('FDT: panel, framebuffer, GIC, CPU, EPSS, RPMh, SPMI, keys, RTC, TSENS, DISPCC, DCS brightness, 60/90/120 Hz, Awinic, PM8350C torch, Goodix, ADSP and SLPI OK', flush=True)
 
 
 def build_loader(kernel):
@@ -388,6 +415,11 @@ def main():
     require('touch-goodix' in board['features'] and board['touch'].get('io_shared') and
             board['touch'].get('analog_millivolts') == 2700, 'expected fixed Goodix and shared display rail')
     loader = board.get('loader', {})
+    require({'adsp', 'slpi'} <= set(board['features']) and board['adsp'].get('gpr') and
+            board['adsp'].get('positive_charging') and board['adsp'].get('batt_temp_property') == 12 and
+            board['adsp']['firmware'] == 'fw', 'expected GPR, battery properties and separate SLPI')
+    for dsp, base, size in (('adsp', 0x85700000, 0x02800000), ('slpi', 0x88000000, 0x01900000)):
+        require((board[dsp]['memory'], board[dsp]['memory_size']) == (base, size), f'{dsp} memory differs')
     require('battery-uefi' in board['features'] and loader.get('uefi_charger') and
             loader.get('uefi_charger_pmic_fg'), 'expected ChargerEx without This and the PmicFg gauge')
     torch = board.get('torch', {})

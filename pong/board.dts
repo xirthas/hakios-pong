@@ -6,7 +6,24 @@
 	description = "Nothing Phone (2)";
 
 	// phone_first leaves each of these drivers off until explicitly requested.
-	features = "buttons-pmic", "touch-goodix", "ddr-rpmh", "cpufreq-epss", "display-scan", "haptic-aw86927", "torch-pm8350c", "battery-uefi";
+	features = "buttons-pmic", "touch-goodix", "ddr-rpmh", "cpufreq-epss", "display-scan", "haptic-aw86927", "torch-pm8350c", "battery-uefi", "adsp", "slpi";
+
+	// Cape PAS, Android adsp_mem. The split image is relocatable.
+	adsp {
+		firmware = "fw";
+		memory = <0x85700000>;
+		memory-size = <0x02800000>;
+		gpr;
+		// qti_battery_charger.c and the sign of current_now while charging.
+		batt-temp-property = <12>;
+		positive-charging;
+	};
+
+	// Waipio SLPI PAS, a separate no-map reservation referenced by remoteproc-slpi.
+	slpi {
+		memory = <0x88000000>;
+		memory-size = <0x01900000>;
+	};
 
 	loader {
 		// /reserved-memory/splash_region, also the base exposed by SimpleFbDxe.

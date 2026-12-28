@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: xirthas/hakios-xnu-kernel
-          ref: e3465d1ded0dee98e1662356ecee97dc920041da
+          ref: dab4faafcacddf8a933b1a8c219a61dfec4e6375
           path: hakios-xnu-kernel
           persist-credentials: false
       - name: Validate the external directory
