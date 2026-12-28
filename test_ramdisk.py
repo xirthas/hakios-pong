@@ -75,6 +75,20 @@ class TestRoot(unittest.TestCase):
         with self.assertRaises(ValueError):
             ramdisk.build([], display_test=True, cpu_test=True)
 
+    def test_private_haptic_probe(self):
+        self.enterContext(patch.object(ramdisk, 'OUTPUT', self.image))
+        self.image = self.root / 'haptic-test.img'
+        bank = ['haptic_ram.bin']
+        (self.fw / bank[0]).write_bytes(b'test bank')
+        with self.assertRaises(ValueError):
+            ramdisk.build([], haptic_test=True)
+        ramdisk.build(bank, haptic_test=True)
+        probe = self.contents()
+        self.assertEqual(probe['/fw/haptic_ram.bin'][1], b'test bank')
+        self.assertIn(b'/dev/hakios-haptic', probe['/sbin/launchd'][1])
+        self.assertNotIn('/fw/network', probe)
+        self.assertFalse((self.root / 'test.img').exists())
+
     def test_bad_input_preserves_last_image(self):
         self.image.write_bytes(b'previous image')
         (self.fw / 'link').symlink_to(self.image)
