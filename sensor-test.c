@@ -21,6 +21,71 @@ read_motion(struct hakios_motion *m)
 	    bytes == sizeof(*m) && m->version == HAKIOS_MOTION_VERSION;
 }
 
+/* SSC provides float bits in microtesla. Keep the signs and print integer
+ * nanotesla so the shell needs neither printf nor a floating-point library. */
+static int
+mag_report(const struct hakios_motion_sample *sample)
+{
+	char line[144];
+	size_t at = append(line, 0, sizeof(line), "sensor-test: mag #");
+	at = append_number(line, at, sizeof(line), sample->count);
+	at = append(line, at, sizeof(line), " hub=");
+	at = append_number(line, at, sizeof(line), sample->hub_time);
+	at = append(line, at, sizeof(line), " nT");
+	for (unsigned i = 0; i < 3; i++) {
+		float axis;
+		__builtin_memcpy(&axis, &sample->v[i], sizeof(axis));
+		if (!__builtin_isfinite(axis) || __builtin_fabsf(axis) > 1000000.0f) return 0;
+		int32_t nt = (int32_t)(axis * 1000.0f);
+		at = append(line, at, sizeof(line), nt < 0 ? " -" : " ");
+		at = append_number(line, at, sizeof(line), nt < 0 ? -nt : nt);
+	}
+	append(line, at, sizeof(line), "\n");
+	say(line);
+	return 1;
+}
+
+/* Allow three seconds to start, then require fresh data on every poll. */
+static int
+mag_stream(uint32_t mask, unsigned seconds)
+{
+	struct hakios_motion m;
+	const struct hakios_motion_sample *mag = &m.sample[HAKIOS_MOTION_MAG];
+	if (!read_motion(&m) || (m.found & mask) != mask || request(mask)) return 0;
+	uint32_t count = mag->count;
+	uint64_t stamp = mag->hub_time;
+	for (unsigned sec = 1; sec <= seconds; sec++) {
+		sleep_us(1000000);
+		if (!read_motion(&m)) return 0;
+		if (mag->count == count && sec <= 3) continue;
+		if (mag->count == count || mag->hub_time <= stamp || !mag_report(mag)) return 0;
+		count = mag->count;
+		stamp = mag->hub_time;
+	}
+	return (m.streaming & mask) == mask;
+}
+
+/* Leave a working magnetometer enabled during the proximity test. */
+static uint32_t
+mag_test(uint32_t base)
+{
+	const uint32_t bit = 1u << HAKIOS_MOTION_MAG;
+	struct hakios_motion m;
+	say("sensor-test: rotate the phone and return it to its original position within 45 s\n");
+	if (!mag_stream(base | bit, 45) || request(base)) goto fail;
+	sleep_us(2000000); /* Drain any in-flight samples before checking the pause. */
+	if (!read_motion(&m) || (m.streaming & bit)) goto fail;
+	uint32_t paused = m.sample[HAKIOS_MOTION_MAG].count;
+	sleep_us(3000000);
+	if (!read_motion(&m) || (m.streaming & bit) || m.sample[HAKIOS_MOTION_MAG].count != paused) goto fail;
+	if (!mag_stream(base | bit, 10)) goto fail;
+	say("sensor-test: magnetometer stream, pause and restart OK\n");
+	return base | bit;
+fail:
+	say("sensor-test: magnetometer sequence incomplete\n");
+	return base;
+}
+
 /* Proximity reports on changes. Read the ring so a brief cover and release
  * between two polls counts, but never treat an empty sample as "far". */
 static void
@@ -131,7 +196,10 @@ sensor_test(void)
 		}
 	}
 	say(passed ? "sensor-test: ALS startup, pause and restart OK\n" : "sensor-test: ALS sequence incomplete\n");
-	if (passed) proximity_test(inertial | light);
+	if (passed) {
+		uint32_t streams = mag_test(inertial | light);
+		proximity_test(streams);
+	}
 	if (request((uint32_t)saved)) say("sensor-test: cannot restore requested streams\n");
 }
 void start_with_stack(long *stack);
