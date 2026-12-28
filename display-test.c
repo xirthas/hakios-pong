@@ -15,16 +15,20 @@ display_test(void)
 {
 	const char *rate = "hw.backlight.panel_hz", *level = "hw.backlight.level";
 	char name[32];
-	uint64_t initial, saved, hz, shown;
+	uint64_t initial, saved, hz, shown, raw;
+	const uint32_t modes[] = { 60, 90, 120 };
+	/* Visit all six directed edges and end at the starting mode. */
+	const uint32_t steps[] = { 1, 2, 0, 2, 1, 0 };
 	if (!sysctl_string("hw.board.name", name, sizeof(name)) || !same(name, "pong") ||
-	    !sysctl_number(rate, &initial) || (initial != 60 && initial != 120) ||
+	    !sysctl_number(rate, &initial) || (initial != 60 && initial != 90 && initial != 120) ||
 	    !sysctl_number(level, &saved)) {
-		say("display-test: skipped (need Pong and verified 60 or 120 Hz)\n");
+		say("display-test: skipped (need Pong and verified 60, 90 or 120 Hz)\n");
 		return;
 	}
+	unsigned first = initial == 60 ? 0 : (initial == 90 ? 1 : 2);
 	sleep_us(1000000);
-	for (unsigned i = 0; i < 4; i++) {
-		uint32_t target = i % 2 ? initial : (initial == 60 ? 120 : 60);
+	for (unsigned i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
+		uint32_t target = modes[(first + steps[i]) % 3];
 		uint32_t brightness = i % 2 ? saved : (saved > 400 ? 320 : 480);
 		/* Start a brightness ramp to exercise the shared DSI FIFO. */
 		if (write_number(level, brightness)) {
@@ -36,14 +40,16 @@ display_test(void)
 		int64_t elapsed = now_us() - start;
 		sleep_us(1800000);
 		if (rc || !sysctl_number(rate, &hz) || hz != target ||
-		    !sysctl_number("hw.backlight.shown", &shown) || shown != brightness) {
+		    !sysctl_number("hw.backlight.shown", &shown) || shown != brightness ||
+		    !sysctl_number("hw.backlight.raw", &raw) || raw < 10 || raw > 4079) {
 			say("display-test: failed at "); say_number(target); say(" Hz, rc "); say_number(rc); say("\n");
 			goto restore;
 		}
 		say("display-test: "); say_number(hz); say(" Hz in "); say_number(elapsed);
-		say(" us, brightness "); say_number(shown); say("\n");
+		say(" us, brightness "); say_number(shown);
+		say(" raw "); say_number(raw); say("\n");
 	}
-	say("display-test: four changes OK\n");
+	say("display-test: six changes OK\n");
 	return;
 restore:
 	write_number(level, saved);

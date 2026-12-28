@@ -68,6 +68,7 @@ class TestRoot(unittest.TestCase):
         ramdisk.build([], display_test=True)
         program = self.contents()['/sbin/launchd'][1]
         self.assertIn(b'hw.backlight.panel_hz', program)
+        self.assertIn(b'display-test: six changes OK', program)
         self.assertIn(b'a shell on the console', program)
         self.assertNotIn(b'cpu-test:', program)
         self.assertFalse((self.root / 'test.img').exists())

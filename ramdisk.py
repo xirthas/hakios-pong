@@ -116,7 +116,7 @@ if __name__ == '__main__':
                         help=f'include one file relative to {FW}, repeatable')
     tests = parser.add_mutually_exclusive_group()
     tests.add_argument('--display-test', action='store_true',
-                       help='build display-test.img with four refresh rate changes before the shell')
+                       help='build display-test.img with all six 60/90/120 Hz transitions before the shell')
     tests.add_argument('--cpu-test', action='store_true',
                         help='build cpu-test.img with a bounded 30-second load before the shell')
     args = parser.parse_args()
