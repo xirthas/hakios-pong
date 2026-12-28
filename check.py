@@ -177,7 +177,7 @@ def check_monitors(root, board, soc):
                 and node.cell('#qcom,sensors') == 16, f'TSENS at {addr:#x} differs')
 
 
-def check_dsps(root, board, regs):
+def check_dsps(root, board, regs, soc):
     ipcc = root.find('/soc/qcom,ipcc@ed18000')
     require(ipcc and ipcc.cell('phandle'), 'missing IPCC mailbox')
     for dsp, addr, compatible, peer, pid, client, smem in (
@@ -201,6 +201,16 @@ def check_dsps(root, board, regs):
         if dsp == 'adsp':
             require({'adsp_apps', 'PMIC_RTR_ADSP_APPS'} <= channels and edge.child('qcom,gpr'),
                     'expected ADSP GPR and battery channels')
+        else:
+            require('fastrpcglink-apps-dsp' in channels, 'SLPI has no FastRPC channel')
+    rpc = root.find('/soc/qcom,msm_fastrpc')
+    smmu = root.find(f"/soc/apps-smmu@{soc['smmu']['apps']:x}")
+    client = rpc.child('qcom,msm_fastrpc_compute_cb13') if rpc else None
+    require(rpc and 'qcom,fastrpc-slpi-sensors-pdr' in rpc.props and smmu and client and
+            client.string('label') == 'sdsprpc-smd' and
+            client.cells('iommus') == [smmu.cell('phandle'), board['slpi']['fastrpc_stream'], 0] and
+            client.cells('qcom,iommu-dma-addr-pool') == [board['slpi']['fastrpc_iova'], 0x78000000],
+            'expected the first SLPI FastRPC session and its DMA pool')
 
 
 def check_fdt(path, board, soc):
@@ -214,7 +224,7 @@ def check_fdt(path, board, soc):
     require(chosen and any(arg.split(':', 1)[0] == f'msm_drm.dsi_display0={PANEL}'
                            for arg in chosen.string('bootargs').split()), 'unexpected active panel')
     check_payload(dtb, regs, chosen)
-    check_dsps(root, board, regs)
+    check_dsps(root, board, regs, soc)
     splash = OcProfileLib.splash(root, regs)
     require(splash and splash[0] == board['loader']['fb_base'] and splash[1] >= STRIDE * HEIGHT * 4,
             'the framebuffer does not fit splash_region at the expected address')
@@ -312,7 +322,7 @@ def check_fdt(path, board, soc):
             db.regs(2, 2) == [(rpmh['cmd_db'], rpmh['cmd_db_size'])], 'RPMh command database differs')
     check_haptic(root, board['haptic'])
     check_touch(root, board['touch'])
-    print('FDT: panel, framebuffer, GIC, CPU, EPSS, RPMh, SPMI, keys, RTC, TSENS, DISPCC, DCS brightness, 60/90/120 Hz, Awinic, PM8350C torch, Goodix, ADSP and SLPI OK', flush=True)
+    print('FDT: panel, framebuffer, GIC, CPU, EPSS, RPMh, SPMI, keys, RTC, TSENS, DISPCC, DCS brightness, 60/90/120 Hz, Awinic, PM8350C torch, Goodix, ADSP, SLPI and FastRPC OK', flush=True)
 
 
 def build_loader(kernel):
@@ -420,6 +430,9 @@ def main():
             board['adsp']['firmware'] == 'fw', 'expected GPR, battery properties and separate SLPI')
     for dsp, base, size in (('adsp', 0x85700000, 0x02800000), ('slpi', 0x88000000, 0x01900000)):
         require((board[dsp]['memory'], board[dsp]['memory_size']) == (base, size), f'{dsp} memory differs')
+    require(board['slpi'].get('stream_mask') == 3, 'expected only accelerometer and gyro subscriptions')
+    require(board['slpi'].get('fastrpc_stream') == 0x541 and board['slpi'].get('fastrpc_iova') == 0x80000000,
+            'expected SLPI FastRPC on the first sdsprpc-smd stream')
     require('battery-uefi' in board['features'] and loader.get('uefi_charger') and
             loader.get('uefi_charger_pmic_fg'), 'expected ChargerEx without This and the PmicFg gauge')
     torch = board.get('torch', {})

@@ -295,7 +295,7 @@ export BENCH_RAMDISK="$(realpath hakios-pong/build/adsp-slpi.img)"
 BENCH_BOARD=pong BENCH_DEFCONFIG=phone_first BENCH_SECS=65 BENCH_FOLLOW=3 \
   BENCH_CMDLINE="rd=md0 cpus=1 bootcpu=1 adsp=1 slpi=1 sensors=1 battery=1" \
   hakios-xnu-kernel/bench run
-fastboot -s xnuloader reboot
+fastboot -s xnuloader reboot bootloader
 ```
 
 После возврата ядра перезагрузите телефон сразу. Через 180 с без команд
@@ -319,12 +319,94 @@ fastboot -s xnuloader reboot
   589 циклов и ёмкость 3909 из 4600 мА·ч совпали с Android после перезапуска.
 - SSC (QMI 400, узел 9, порт 12) вернул 77 ответов и 77 отчётов без отказов
   и ошибок разбора. Списки для всех семи типов датчиков пусты, потоков нет.
-  Следующий шаг — проверить домен FastRPC на SLPI и передачу реестра датчиков.
+  Для запуска с реестром используйте [отдельный образ](#fastrpc-и-датчики).
   Карты памяти FastRPC от ADSP для него не используются.
 - На SLPI отправлено 95 и принято 163 датаграммы QRTR. Обмен проверен при
   опросе очередей, счётчики входящих сигналов IPCC остались нулевыми.
   Оба DSP подтвердили остановку, PAS завершил работу, XNU вернулся без
   паники. После перезагрузки Android оба `remoteproc` показали `running`.
+
+## FastRPC и датчики
+
+На Pong реестр датчиков обслуживает домен `sensorspd` на SLPI. В Android
+его открывает `sscrpcd sensorspd`. Согласно `drivers/char/adsprpc.c`,
+`FASTRPC_INIT_ATTACH_SENSORS` выбирает PD 2. Для первого клиента
+`sdsprpc-smd` взят `compute_cb13` из FDT, SID `0x541`, начало диапазона DMA
+`0x80000000`. Номер узла в FDT не задаёт аппаратный банк SMMU. В контрольном
+запуске ядро нашло свободный банк 5 и отобразило 4 МиБ для FastRPC.
+Команда `check.py --dtb` сверяет эти параметры и канал GLINK с деревом Android.
+
+### Снимок Android
+
+Сначала сохраните [прошивки обоих DSP](#adsp-и-slpi) с этого же телефона.
+Из родительского каталога на подключённом по ADB Pong под Android выполните
+
+```sh
+set -eu
+umask 077
+snapshot=$(mktemp -d)
+mkdir "$snapshot/identity"
+adb exec-out su -c 'cd / && tar cf - mnt/vendor/persist/sensors/registry vendor/etc/sensors/config vendor/etc/sensors/sns_reg_config' >"$snapshot/registry.tar"
+for name in hw_platform platform_subtype platform_subtype_id platform_version soc_id revision; do
+  adb exec-out cat "/sys/devices/soc0/$name" >"$snapshot/identity/$name"
+done
+export HAKIOS_DEVICES="$(realpath hakios-pong)"
+export BENCH_KERNEL="$(realpath xnu-12377-hakios/BUILD/obj/mach.development.bcm2837)"
+python3 hakios-pong/ramdisk.py --dsp-test both --sensor-data "$snapshot"
+export BENCH_RAMDISK="$(realpath hakios-pong/build/sensors.img)"
+```
+
+Снимок содержит индивидуальные калибровки. Храните архив и образ локально.
+На проверенном телефоне в снимок вошли 511 файлов и 6 свойств SoC.
+Сборщик формирует `/fw/sensors/manifest` и `mtimes` с отметками времени
+в секундах в том же порядке (uint64 little-endian). SSC сверяет даты 136
+файлов JSON с `sns_reg_config`. При нулевых датах прошивка повторно
+обрабатывала конфигурацию. Также важны пустой файл `sensors_registry`
+и доступ к `sns_reg_version` через путь относительно каталога реестра.
+
+### Запуск и проверка
+
+Используйте [свежий USB-загрузчик](uefi/README.md#первый-запуск-на-a065)
+через `fastboot boot`. Проверьте ответ `board: pong` и в той же оболочке запустите
+
+```sh
+BENCH_BOARD=pong BENCH_DEFCONFIG=phone_first BENCH_SECS=118 BENCH_FOLLOW=3 \
+  BENCH_CMDLINE="rd=md0 cpus=1 bootcpu=1 adsp=1 slpi=1 sensors=1 battery=1" \
+  hakios-xnu-kernel/bench run
+fastboot -s xnuloader reboot bootloader
+```
+
+В `175824-run.log` на A065 XNU вернулся без паники, оба DSP подтвердили
+остановку, PAS завершил работу. Для этого запуска `next2: NOT ANSWERED`
+при остановке означает отмену ожидающего запроса слушателя. В следующей
+сборке это сообщение подавлено при штатной отмене.
+
+- FastRPC обслужил 2704 вызова и 552 чтения. Отсутствующих файлов не было.
+  320 запросов отклонены, в журнале видны повторные попытки создать
+  `temp.json`. Реестр доступен только для чтения. Изменения на телефон
+  не сохраняются.
+- SSC обнаружил акселерометр, гироскоп, магнитометр, освещённость,
+  приближение и шагомер (`found=63`). Жест поднятия не обнаружен.
+  Через QMI пришло 6676 отчётов и 38 ответов без отказов и ошибок разбора.
+- Тестовый PID 1 запрашивает через `kern.hakios.sensors_wanted` оба потока
+  LSM6DSO, читает счётчики из `kern.hakios.motion` и восстанавливает исходную
+  маску. При запросе 50 Гц хаб сообщил 52 Гц. На последнем совместном
+  чтении было по 1631 отсчёту. После восстановления маски продолжил
+  работать акселерометр. Итог за весь запуск — 4994 и 1635 отсчётов
+  соответственно. Эти числа подтверждают передачу данных, точность
+  и калибровка не проверялись.
+
+### Ограничение подписок
+
+В первых двух тестах после запуска `ambient_light` (STK3BCX) завершался
+с ошибкой процесс `sensor_process` на SLPI. В `175516-run.log` сбой
+произошёл через 67 мс после подписки. Причина внутри прошивки не установлена.
+Магнитометр MMC56x3x ответил событием 130 без отсчётов. Для приближения
+и шагомера подтверждено только обнаружение. В `pong/board.dts` установлен
+`stream-mask = <0x03>`. Он ограничивает реальные подписки акселерометром
+и гироскопом, в том числе при запросах из пользовательского пространства.
+Проверяйте `motion.streaming` и счётчики, поскольку `sensors_wanted`
+содержит исходный запрос приложения.
 
 ## Фонарик PM8350C
 

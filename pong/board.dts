@@ -23,6 +23,11 @@
 	slpi {
 		memory = <0x88000000>;
 		memory-size = <0x01900000>;
+		// First non-secure sdsprpc-smd session (compute_cb13) for sensorspd.
+		fastrpc-stream = <0x541>;
+		fastrpc-iova = <0x80000000>;
+		// LSM6DSO only. Starting ambient_light crashed sensorspd twice.
+		stream-mask = <0x03>;
 	};
 
 	loader {
