@@ -1,6 +1,7 @@
 """Host tests for the standalone RAM disk. No phone or vendor files needed."""
 from contextlib import closing
 import io
+import json
 import os
 from pathlib import Path
 import struct
@@ -55,9 +56,11 @@ class TestRoot(unittest.TestCase):
             (identity / prop).write_bytes(b'1\n')
         config = 'vendor/etc/sensors/config/chip.json'
         marker = 'mnt/vendor/persist/sensors/registry/registry/sensors_registry'
+        index = json.dumps({'sns_reg_config': {'/' + config: {'data': '123456789'}}}).encode()
         with tarfile.open(self.root / 'registry.tar', 'w') as archive:
             for name, data in [(config, b'{}'), ('vendor/etc/sensors/sns_reg_config', b'version=1'),
                                ('mnt/vendor/persist/sensors/registry/sns_reg_version', b'version=1'),
+                               ('mnt/vendor/persist/sensors/registry/registry/sns_reg_config', index),
                                (marker, b'')]:
                 info = tarfile.TarInfo(name)
                 info.size = len(data)
@@ -72,6 +75,15 @@ class TestRoot(unittest.TestCase):
         self.assertEqual(times[lines.index('sys/devices/soc0/soc_id')], 0)
         self.assertEqual(result['/fw/sensors/' + marker][1], b'')
         self.assertNotIn('/fw/network', result)
+
+    def test_reject_stale_sensor_snapshot(self):
+        config = 'vendor/etc/sensors/config/chip.json'
+        index = {'sns_reg_config': {'/' + config: {'data': '123'}}}
+        for times in ({}, {config: 0}, {config: 124}, {config: 123, config + '.json': 123}):
+            with self.subTest(times=times), self.assertRaises(ValueError):
+                ramdisk.check_sensor_times(index, times)
+        with self.assertRaises(ValueError):
+            ramdisk.check_sensor_times({'sns_reg_config': {'/' + config: {'data': '0'}}}, {config: 0})
 
     def test_sensor_archive_rejects_escaping_paths_links_and_unrelated_files(self):
         for name, kind in (('vendor/etc/sensors/config/../../private', tarfile.REGTYPE),

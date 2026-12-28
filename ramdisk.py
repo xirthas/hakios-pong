@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build a standalone Pong test root from HakiOS qemu-init and selected local firmware."""
 import argparse
+import json
 from contextlib import closing
 import os
 from pathlib import Path
@@ -63,6 +64,24 @@ def dsp_files(dsp):
     return files
 
 
+def check_sensor_times(index, mtimes):
+    # SSC compares these seconds to stat(). A stale snapshot makes the
+    # read-only listener face a registry rebuild before ALS can start.
+    records = index.get('sns_reg_config') if isinstance(index, dict) else None
+    if not isinstance(records, dict):
+        raise ValueError('missing sns_reg_config timestamp index')
+    prefix = 'vendor/etc/sensors/config/'
+    configs = {name for name in mtimes if name.startswith(prefix) and name.endswith('.json')}
+    expected = {key[1:] for key in records if key.startswith('/' + prefix) and key.endswith('.json')}
+    if not configs or configs != expected:
+        raise ValueError('sensor JSON list differs from the registry, capture a fresh snapshot')
+    for name in sorted(configs):
+        record = records['/' + name]
+        if (not isinstance(record, dict) or not mtimes[name]
+                or str(record.get('data')) != str(mtimes[name])):
+            raise ValueError(f'sensor timestamp mismatch for {name}, capture a fresh snapshot')
+
+
 def sensor_files(source, stage):
     """Stage just the Android registry, board identity and SSC configuration."""
     registry = 'mnt/vendor/persist/sensors/registry/'
@@ -109,6 +128,10 @@ def sensor_files(source, stage):
             or not any(n.startswith(config + 'config/') for n in lines)
             or not any(n.startswith(registry + 'registry/') for n in lines)):
         raise ValueError('incomplete SSC snapshot')
+    index = names.get(Path('sensors') / registry / 'registry/sns_reg_config')
+    if not index:
+        raise ValueError('missing sns_reg_config timestamp index')
+    check_sensor_times(json.loads(index.read_bytes().rstrip(b'\0')), mtimes)
     add('manifest', ''.join(line + '\n' for line in lines).encode('ascii'))
     # SSC compares stat() against its registry before applying vendor JSONs.
     add('mtimes', b''.join(struct.pack('<Q', mtimes.get(line, 0)) for line in lines))
