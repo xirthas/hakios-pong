@@ -2,6 +2,7 @@
 from contextlib import closing
 import os
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -44,6 +45,28 @@ class TestRoot(unittest.TestCase):
         self.assertEqual(result['/fw/a'][1], b'one')
         self.assertEqual(result['/fw/sensors/manifest'][1], b'two')
         self.assertEqual(self.image.stat().st_mode & 0o777, 0o600)
+
+    def test_split_dsp_selects_only_file_backed_load_segments(self):
+        header = bytearray(52 + 4 * 32)
+        header[:6] = b'\x7fELF\x01\x01'
+        struct.pack_into('<I', header, 28, 52)
+        struct.pack_into('<HH', header, 42, 32, 4)
+        for i, (kind, size, flags) in enumerate(((0, 0, 0), (1, 3, 1 << 27), (1, 0, 0), (1, 4, 2 << 24))):
+            struct.pack_into('<8I', header, 52 + i * 32, kind, 0, 0, 0, size, 4, flags, 0)
+        mdt = self.fw / 'adsp.mdt'
+        mdt.write_bytes(header)
+        with self.assertRaises(ValueError):
+            ramdisk.dsp_files('adsp')
+        part = self.fw / 'adsp.b01'
+        part.write_bytes(b'ab')
+        with self.assertRaises(ValueError):
+            ramdisk.dsp_files('adsp')
+        part.write_bytes(b'abc')
+        (self.fw / 'adsp.b03').write_bytes(b'hash')
+        self.assertEqual(ramdisk.dsp_files('adsp'), ['adsp.mdt', 'adsp.b01'])
+        mdt.write_bytes(header[:-1])
+        with self.assertRaises(ValueError):
+            ramdisk.dsp_files('adsp')
 
     def test_load_is_only_in_the_explicit_cpu_test(self):
         self.enterContext(patch.object(ramdisk, 'OUTPUT', self.image))

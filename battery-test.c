@@ -16,6 +16,10 @@ sample(void)
 		{ " external=", "kern.hakios.battery_charger_present" },
 		{ " charging=", "kern.hakios.battery_charging" },
 		{ " estimated=", "kern.hakios.battery_soc_estimated" },
+		{ " dsp=", "kern.hakios.battery_from_dsp" },
+		{ " full_uAh=", "kern.hakios.battery_full_uah" },
+		{ " design_uAh=", "kern.hakios.battery_design_uah" },
+		{ " cycles=", "kern.hakios.battery_cycles" },
 		{ " shown_tenths=", "kern.hakios.battery_shown" },
 	};
 	char line[256];

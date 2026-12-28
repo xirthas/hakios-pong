@@ -5,6 +5,7 @@ from contextlib import closing
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,36 @@ def firmware_files(names):
         if not src.is_file() or src.resolve() != FW.resolve() / path:
             raise ValueError(f'expected a regular file without symlinks: {src}')
         yield path, src
+
+
+def dsp_files(dsp):
+    # Split MDT files contain the signed header and hashes. The numbered
+    # files we actually need are indexed by the ELF program header table.
+    if dsp not in ('adsp', 'slpi'):
+        raise ValueError(f'unknown DSP: {dsp}')
+    name = dsp + '.mdt'
+    _, src = next(firmware_files([name]))
+    if not 52 <= src.stat().st_size <= 16384:
+        raise ValueError(f'invalid MDT size: {src}')
+    header = src.read_bytes()
+    offset, = struct.unpack_from('<I', header, 28)
+    stride, count = struct.unpack_from('<HH', header, 42)
+    if (header[:6] != b'\x7fELF\x01\x01' or offset != 52 or stride != 32
+            or not 3 <= count <= 48 or offset + count * stride > len(header)):
+        raise ValueError(f'invalid ELF32 program headers: {src}')
+    files = [name]
+    for i in range(count):
+        kind, _, _, _, size, mem, flags, _ = struct.unpack_from('<8I', header, offset + i * stride)
+        if kind != 1 or (flags >> 24) & 7 == 2 or not size:
+            continue
+        part = f'{dsp}.b{i:02d}'
+        _, segment = next(firmware_files([part]))
+        if size > mem or segment.stat().st_size != size:
+            raise ValueError(f'invalid segment size: {segment}')
+        files.append(part)
+    if len(files) == 1:
+        raise ValueError(f'no loadable data: {src}')
+    return files
 
 
 def unpack_base(image, root):
@@ -121,6 +152,8 @@ if __name__ == '__main__':
     parser.add_argument('--fw', action='append', default=[], metavar='FILE',
                         help=f'include one file relative to {FW}, repeatable')
     tests = parser.add_mutually_exclusive_group()
+    tests.add_argument('--dsp-test', choices=('adsp', 'both'),
+                       help='include the ADSP or both DSP images and sample the battery source')
     tests.add_argument('--battery-test', action='store_true',
                        help='sample battery sysctls three times before starting the shell')
     tests.add_argument('--torch-test', action='store_true',
@@ -133,7 +166,14 @@ if __name__ == '__main__':
                         help='build cpu-test.img with a bounded 30-second load before the shell')
     args = parser.parse_args()
     try:
-        build(args.fw, cpu_test=args.cpu_test, display_test=args.display_test,
+        output = None
+        if args.dsp_test:
+            args.fw.extend(dsp_files('adsp'))
+            if args.dsp_test == 'both':
+                args.fw.extend(dsp_files('slpi'))
+            args.battery_test = True
+            output = OUTPUT.with_name('adsp-slpi.img' if args.dsp_test == 'both' else 'adsp.img')
+        build(args.fw, output, cpu_test=args.cpu_test, display_test=args.display_test,
               haptic_test=args.haptic_test, torch_test=args.torch_test, battery_test=args.battery_test)
     except (OSError, ValueError, apfs.ApfsError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
