@@ -131,8 +131,30 @@ def check_reboot_reason(root, spmi):
             reason.cells('nvmem-cells') == [cell.cell('phandle')], 'unexpected bootloader restart cell')
 
 
+def check_torch(bus, torch):
+    pmic = bus.child('qcom,pm8350c@2')
+    require(pmic and pmic.enabled() and pmic.cells('reg') == [2, 0], 'expected PM8350C USID 2')
+    flash = pmic.child('qcom,flash_led@ee00')
+    alarm = pmic.child('qcom,temp-alarm@a00')
+    for node, key, compatible in [(flash, 'flash', 'qcom,pm8350c-flash-led'),
+                                  (alarm, 'alarm', 'qcom,spmi-temp-alarm')]:
+        require(node and node.enabled() and compatible in node.compatible() and
+                0x20000 + node.cell('reg') == torch[key] << 8, f'torch {key} peripheral differs')
+    # Android switch_2 enables configured LEDs across both symmetric groups.
+    # Only the first pair carries current in the measured Quick Settings mode.
+    for index, mask in enumerate((torch['channel_mask'], 0x06, 0x0f)):
+        switch = flash.child(f'qcom,led_switch_{index}')
+        require(switch and switch.cell('qcom,led-mask') == mask and 'qcom,symmetry-en' in switch.props,
+                f'torch switch {index} differs')
+    for index in (0, 3):
+        led = flash.child(f'qcom,torch_{index}')
+        require(led and led.cell('qcom,id') == index and led.cell('qcom,ires-ua') == 12500 and
+                led.cell('qcom,max-current-ma') * 1000 >= torch['max_ua'], f'torch LED {index} differs')
+
+
 def check_monitors(root, board, soc):
     bus = root.find('/soc/qcom,spmi@c42d000')
+    check_torch(bus, board['torch'])
     pmk = bus.child('qcom,pmk8350@0')
     pon = pmk.child('pon_hlos@1300')
     keys = board['buttons']
@@ -263,7 +285,7 @@ def check_fdt(path, board, soc):
             db.regs(2, 2) == [(rpmh['cmd_db'], rpmh['cmd_db_size'])], 'RPMh command database differs')
     check_haptic(root, board['haptic'])
     check_touch(root, board['touch'])
-    print('FDT: panel, framebuffer, GIC, CPU, EPSS, RPMh, SPMI, keys, RTC, TSENS, DISPCC, DCS brightness, 60/90/120 Hz, Awinic and Goodix OK', flush=True)
+    print('FDT: panel, framebuffer, GIC, CPU, EPSS, RPMh, SPMI, keys, RTC, TSENS, DISPCC, DCS brightness, 60/90/120 Hz, Awinic, PM8350C torch and Goodix OK', flush=True)
 
 
 def build_loader(kernel):
@@ -365,6 +387,9 @@ def main():
     require({'cpufreq-epss', 'ddr-rpmh', 'display-scan'} <= set(board['features']), 'expected EPSS, DDR and display scan')
     require('touch-goodix' in board['features'] and board['touch'].get('io_shared') and
             board['touch'].get('analog_millivolts') == 2700, 'expected fixed Goodix and shared display rail')
+    torch = board.get('torch', {})
+    require('torch-pm8350c' in board['features'] and torch.get('channel_mask') == 0x09 and
+            torch.get('max_ua') == 75000, 'expected Android torch channels 0 and 3 at 75 mA each')
     motor = board.get('haptic', {})
     require('haptic-aw86927' in board['features'] and motor.get('firmware') == 'haptic_ram.bin' and
             motor.get('loop_waveform') == 4 and motor.get('keep_f0'),

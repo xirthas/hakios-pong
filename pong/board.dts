@@ -6,7 +6,7 @@
 	description = "Nothing Phone (2)";
 
 	// phone_first leaves each of these drivers off until explicitly requested.
-	features = "buttons-pmic", "touch-goodix", "ddr-rpmh", "cpufreq-epss", "display-scan", "haptic-aw86927";
+	features = "buttons-pmic", "touch-goodix", "ddr-rpmh", "cpufreq-epss", "display-scan", "haptic-aw86927", "torch-pm8350c";
 
 	loader {
 		// /reserved-memory/splash_region, also the base exposed by SimpleFbDxe.
@@ -101,6 +101,10 @@
 	torch {
 		flash = <0x2ee>;
 		alarm = <0x20a>;
+		// Android switch_2 covers both groups but only torch_0 and
+		// torch_3 carry current with the Quick Settings light on.
+		channel-mask = <0x09>;
+		max-ua = <75000>;  // each, six 12.5 mA steps
 	};
 
 	// Goodix Berlin D on QUP0 SE4. AVDD comes from L3C, IOVDD shares L12C
