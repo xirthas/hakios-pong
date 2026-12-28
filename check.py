@@ -387,6 +387,9 @@ def main():
     require({'cpufreq-epss', 'ddr-rpmh', 'display-scan'} <= set(board['features']), 'expected EPSS, DDR and display scan')
     require('touch-goodix' in board['features'] and board['touch'].get('io_shared') and
             board['touch'].get('analog_millivolts') == 2700, 'expected fixed Goodix and shared display rail')
+    loader = board.get('loader', {})
+    require('battery-uefi' in board['features'] and loader.get('uefi_charger') and
+            loader.get('uefi_charger_pmic_fg'), 'expected ChargerEx without This and the PmicFg gauge')
     torch = board.get('torch', {})
     require('torch-pm8350c' in board['features'] and torch.get('channel_mask') == 0x09 and
             torch.get('max_ua') == 75000, 'expected Android torch channels 0 and 3 at 75 mA each')

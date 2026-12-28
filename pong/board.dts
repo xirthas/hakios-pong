@@ -6,11 +6,14 @@
 	description = "Nothing Phone (2)";
 
 	// phone_first leaves each of these drivers off until explicitly requested.
-	features = "buttons-pmic", "touch-goodix", "ddr-rpmh", "cpufreq-epss", "display-scan", "haptic-aw86927", "torch-pm8350c";
+	features = "buttons-pmic", "touch-goodix", "ddr-rpmh", "cpufreq-epss", "display-scan", "haptic-aw86927", "torch-pm8350c", "battery-uefi";
 
 	loader {
 		// /reserved-memory/splash_region, also the base exposed by SimpleFbDxe.
 		fb-base = <0xb8000000>;
+		// ChargerEx takes only an output pointer. PmicFg works before ADSP starts.
+		uefi-charger;
+		uefi-charger-pmic-fg;
 	};
 
 	// Mu-Silicium's Resources/Configs/pong.toml. The FD is a separate build.
