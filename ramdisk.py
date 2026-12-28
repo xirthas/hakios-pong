@@ -4,10 +4,12 @@ import argparse
 from contextlib import closing
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 PORT = Path(__file__).resolve().parent
@@ -61,6 +63,58 @@ def dsp_files(dsp):
     return files
 
 
+def sensor_files(source, stage):
+    """Stage just the Android registry, board identity and SSC configuration."""
+    registry = 'mnt/vendor/persist/sensors/registry/'
+    config = 'vendor/etc/sensors/'
+    names = {}
+    mtimes = {}
+    total = 0
+
+    def add(name, data):
+        nonlocal total
+        total += len(data)
+        key = Path('sensors') / name
+        if key in names or total > 8 << 20 or len(names) >= 4096:
+            raise ValueError(f'duplicate or excessive sensor data: {name}')
+        dest = stage / key
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+        names[key] = dest
+
+    if (source / 'registry.tar').resolve() != source.resolve() / 'registry.tar':
+        raise ValueError('unexpected sensor archive symlink')
+    with tarfile.open(source / 'registry.tar', 'r:') as archive:
+        for entry in archive:
+            if entry.isdir():
+                continue
+            name = entry.name
+            leaf = name.rsplit('/', 1)[-1]
+            if (not entry.isfile() or not 0 <= entry.size <= 1 << 20 or len(name) > 180
+                    or not re.fullmatch(r'[\w.-]+', leaf, re.ASCII) or '..' in leaf or leaf == '.'
+                    or name not in (registry + 'registry/' + leaf, registry + 'sns_reg_version',
+                                    config + 'config/' + leaf, config + 'sns_reg_config')):
+                raise ValueError(f'unexpected sensor archive entry: {name}')
+            add(name, archive.extractfile(entry).read())
+            if not 0 <= entry.mtime <= 0x7fffffffffffffff:
+                raise ValueError(f'invalid modification time: {name}')
+            mtimes[name] = int(entry.mtime)
+    for prop in ('hw_platform', 'platform_subtype', 'platform_subtype_id', 'platform_version', 'soc_id', 'revision'):
+        path = source / 'identity' / prop
+        if not path.is_file() or path.resolve() != source.resolve() / 'identity' / prop or not 0 < path.stat().st_size <= 256:
+            raise ValueError(f'invalid SoC property: {path}')
+        add('sys/devices/soc0/' + prop, path.read_bytes())
+    lines = sorted(key.relative_to('sensors').as_posix() for key in names)
+    if (config + 'sns_reg_config' not in lines or registry + 'sns_reg_version' not in lines
+            or not any(n.startswith(config + 'config/') for n in lines)
+            or not any(n.startswith(registry + 'registry/') for n in lines)):
+        raise ValueError('incomplete SSC snapshot')
+    add('manifest', ''.join(line + '\n' for line in lines).encode('ascii'))
+    # SSC compares stat() against its registry before applying vendor JSONs.
+    add('mtimes', b''.join(struct.pack('<Q', mtimes.get(line, 0)) for line in lines))
+    return names
+
+
 def unpack_base(image, root):
     # Reuse the upstream build as-is, including its executable mode and empty mount points.
     with closing(apfs.Container(str(image))) as container:
@@ -91,15 +145,17 @@ def test_builder(tmp, test):
     for src in (TOOLS / 'qemu-init').iterdir():
         if src.suffix in ('.h', '.c'):
             (init / includes.get(src.name, src.name)).symlink_to(src)
+    if test == 'sensor-test.c':
+        (init / 'motion.h').symlink_to(KERNEL / 'include/board/motion.h')
     (init / test).symlink_to(PORT / test)
     return script
 
 
 def build(names, output=None, *, cpu_test=False, display_test=False, haptic_test=False, torch_test=False,
-          battery_test=False):
+          battery_test=False, sensor_data=None):
     tests = [name for name, enabled in [('cpu-test', cpu_test), ('display-test', display_test),
                                          ('haptic-test', haptic_test), ('torch-test', torch_test),
-                                         ('battery-test', battery_test)] if enabled]
+                                         ('sensor-test', sensor_data is not None), ('battery-test', battery_test)] if enabled]
     if len(tests) > 1:
         raise ValueError('choose one RAM disk test')
     test = tests[0] if tests else None
@@ -108,16 +164,21 @@ def build(names, output=None, *, cpu_test=False, display_test=False, haptic_test
     if output is None:
         output = OUTPUT.with_name(test + '.img') if test else OUTPUT
     files = dict(firmware_files(names))
+    if sensor_data and any(p.parts[0] == 'sensors' for p in files):
+        raise ValueError('cannot mix a sensor snapshot with --fw sensors/...')
+
     # The loader reserves 1 MiB of the 64 MiB XNUP window. These are lower
     # bounds because bench adds its own headers, cmdline and optional identity.
     limit = 63 << 20
     kernel = os.environ.get('BENCH_KERNEL')
     if kernel:
         limit -= Path(kernel).stat().st_size
-    if sum(src.stat().st_size for src in files.values()) >= limit:
-        raise ValueError('firmware exceeds the space available for the test RAM disk')
     output.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        if sensor_data:
+            files.update(sensor_files(sensor_data, Path(tmp) / 'snapshot'))
+        if sum(src.stat().st_size for src in files.values()) >= limit:
+            raise ValueError('firmware exceeds the space available for the test RAM disk')
         image = Path(tmp) / 'root.img'
         builder = test_builder(Path(tmp), test + '.c') if test else TOOLS / 'qemu-root.sh'
         subprocess.run([builder, image], check=True)
@@ -151,6 +212,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--fw', action='append', default=[], metavar='FILE',
                         help=f'include one file relative to {FW}, repeatable')
+    parser.add_argument('--sensor-data', type=Path, help='include registry.tar and identity/ with --dsp-test both')
     tests = parser.add_mutually_exclusive_group()
     tests.add_argument('--dsp-test', choices=('adsp', 'both'),
                        help='include the ADSP or both DSP images and sample the battery source')
@@ -167,13 +229,17 @@ if __name__ == '__main__':
     args = parser.parse_args()
     try:
         output = None
+        if args.sensor_data and args.dsp_test != 'both':
+            parser.error('--sensor-data requires --dsp-test both')
         if args.dsp_test:
             args.fw.extend(dsp_files('adsp'))
             if args.dsp_test == 'both':
                 args.fw.extend(dsp_files('slpi'))
-            args.battery_test = True
+            args.battery_test = args.sensor_data is None
             output = OUTPUT.with_name('adsp-slpi.img' if args.dsp_test == 'both' else 'adsp.img')
-        build(args.fw, output, cpu_test=args.cpu_test, display_test=args.display_test,
+        if args.sensor_data:
+            output = OUTPUT.with_name('sensors.img')
+        build(args.fw, output, sensor_data=args.sensor_data, cpu_test=args.cpu_test, display_test=args.display_test,
               haptic_test=args.haptic_test, torch_test=args.torch_test, battery_test=args.battery_test)
-    except (OSError, ValueError, apfs.ApfsError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, tarfile.TarError, apfs.ApfsError, subprocess.CalledProcessError) as error:
         parser.error(str(error))

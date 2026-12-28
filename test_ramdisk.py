@@ -1,8 +1,10 @@
 """Host tests for the standalone RAM disk. No phone or vendor files needed."""
 from contextlib import closing
+import io
 import os
 from pathlib import Path
 import struct
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -45,6 +47,44 @@ class TestRoot(unittest.TestCase):
         self.assertEqual(result['/fw/a'][1], b'one')
         self.assertEqual(result['/fw/sensors/manifest'][1], b'two')
         self.assertEqual(self.image.stat().st_mode & 0o777, 0o600)
+
+    def test_sensor_manifest_and_mtimes_keep_empty_registry_files(self):
+        identity = self.root / 'identity'
+        identity.mkdir()
+        for prop in ('hw_platform', 'platform_subtype', 'platform_subtype_id', 'platform_version', 'soc_id', 'revision'):
+            (identity / prop).write_bytes(b'1\n')
+        config = 'vendor/etc/sensors/config/chip.json'
+        marker = 'mnt/vendor/persist/sensors/registry/registry/sensors_registry'
+        with tarfile.open(self.root / 'registry.tar', 'w') as archive:
+            for name, data in [(config, b'{}'), ('vendor/etc/sensors/sns_reg_config', b'version=1'),
+                               ('mnt/vendor/persist/sensors/registry/sns_reg_version', b'version=1'),
+                               (marker, b'')]:
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                info.mtime = 123456789
+                archive.addfile(info, io.BytesIO(data))
+        ramdisk.build([], self.image, sensor_data=self.root)
+        result = self.contents()
+        lines = result['/fw/sensors/manifest'][1].decode().splitlines()
+        self.assertEqual(lines, sorted(lines))
+        times = struct.unpack(f'<{len(lines)}Q', result['/fw/sensors/mtimes'][1])
+        self.assertEqual(times[lines.index(config)], 123456789)
+        self.assertEqual(times[lines.index('sys/devices/soc0/soc_id')], 0)
+        self.assertEqual(result['/fw/sensors/' + marker][1], b'')
+        self.assertNotIn('/fw/network', result)
+
+    def test_sensor_archive_rejects_escaping_paths_links_and_unrelated_files(self):
+        for name, kind in (('vendor/etc/sensors/config/../../private', tarfile.REGTYPE),
+                           ('vendor/etc/sensors/config/link', tarfile.SYMTYPE),
+                           ('vendor/etc/sensors/config/link', tarfile.LNKTYPE),
+                           ('mnt/vendor/persist/network', tarfile.REGTYPE)):
+            with self.subTest(name=name, kind=kind):
+                with tarfile.open(self.root / 'registry.tar', 'w') as archive:
+                    info = tarfile.TarInfo(name)
+                    info.type = kind
+                    archive.addfile(info)
+                with self.assertRaisesRegex(ValueError, 'unexpected sensor archive entry'):
+                    ramdisk.sensor_files(self.root, self.root / 'stage')
 
     def test_split_dsp_selects_only_file_backed_load_segments(self):
         header = bytearray(52 + 4 * 32)
