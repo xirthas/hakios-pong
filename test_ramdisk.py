@@ -89,6 +89,18 @@ class TestRoot(unittest.TestCase):
         self.assertNotIn('/fw/network', probe)
         self.assertFalse((self.root / 'test.img').exists())
 
+    def test_torch_probe_has_no_firmware(self):
+        self.enterContext(patch.object(ramdisk, 'OUTPUT', self.image))
+        self.image = self.root / 'torch-test.img'
+        ramdisk.build([], torch_test=True)
+        probe = self.contents()
+        self.assertNotIn('/fw', probe)
+        self.assertIn(b'/dev/hakios-torch', probe['/sbin/launchd'][1])
+        self.assertNotIn(b'/dev/hakios-haptic', probe['/sbin/launchd'][1])
+        self.assertFalse((self.root / 'test.img').exists())
+        with self.assertRaises(ValueError):
+            ramdisk.build([], torch_test=True, display_test=True)
+
     def test_bad_input_preserves_last_image(self):
         self.image.write_bytes(b'previous image')
         (self.fw / 'link').symlink_to(self.image)

@@ -64,14 +64,14 @@ def test_builder(tmp, test):
     return script
 
 
-def build(names, output=None, *, cpu_test=False, display_test=False, haptic_test=False):
-    if sum((cpu_test, display_test, haptic_test)) > 1:
+def build(names, output=None, *, cpu_test=False, display_test=False, haptic_test=False, torch_test=False):
+    tests = [name for name, enabled in [('cpu-test', cpu_test), ('display-test', display_test),
+                                         ('haptic-test', haptic_test), ('torch-test', torch_test)] if enabled]
+    if len(tests) > 1:
         raise ValueError('choose one RAM disk test')
-    test = 'cpu-test' if cpu_test else 'display-test' if display_test else None
-    if haptic_test:
-        if 'haptic_ram.bin' not in names:
-            raise ValueError('haptic test requires --fw haptic_ram.bin')
-        test = 'haptic-test'
+    test = tests[0] if tests else None
+    if haptic_test and 'haptic_ram.bin' not in names:
+        raise ValueError('haptic test requires --fw haptic_ram.bin')
     if output is None:
         output = OUTPUT.with_name(test + '.img') if test else OUTPUT
     files = dict(firmware_files(names))
@@ -119,6 +119,8 @@ if __name__ == '__main__':
     parser.add_argument('--fw', action='append', default=[], metavar='FILE',
                         help=f'include one file relative to {FW}, repeatable')
     tests = parser.add_mutually_exclusive_group()
+    tests.add_argument('--torch-test', action='store_true',
+                       help='build torch-test.img to request two low torch levels and switch off')
     tests.add_argument('--haptic-test', action='store_true',
                        help='build haptic-test.img for two taps and a sustained request with --fw haptic_ram.bin')
     tests.add_argument('--display-test', action='store_true',
@@ -127,6 +129,7 @@ if __name__ == '__main__':
                         help='build cpu-test.img with a bounded 30-second load before the shell')
     args = parser.parse_args()
     try:
-        build(args.fw, cpu_test=args.cpu_test, display_test=args.display_test, haptic_test=args.haptic_test)
+        build(args.fw, cpu_test=args.cpu_test, display_test=args.display_test,
+              haptic_test=args.haptic_test, torch_test=args.torch_test)
     except (OSError, ValueError, apfs.ApfsError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
