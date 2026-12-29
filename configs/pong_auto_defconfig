@@ -1,0 +1,11 @@
+# One core with automatic DCS brightness. Requires both DSPs and the
+# matching sensor registry in /fw. Keep the live UI optional.
+include phone_first
+bootcpu=1
+adsp=1
+slpi=1
+sensors=1
+fb_scan=1
+backlight=2
+bl_level=480
+bl_auto=1
