@@ -4,6 +4,9 @@ cpus=7
 bootcpu=1
 systrace=0
 launchd_unsecure_cache=1
+# On 24B119 the software compositor can abort in push_surface when
+# rendering app switcher cards. Keep that work synchronous in backboardd.
+caenv=CA_DISABLE_ASYNCHRONOUS=1
 # XNU uses 16 KiB VM pages. Reserve 2 GiB of compressor space so the
 # larger physical map and the other kernel VA ranges still fit together.
 vm_compression_limit=131072

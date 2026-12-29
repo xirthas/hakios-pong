@@ -488,7 +488,8 @@ def main():
     darwin = defconfig.arguments(str(HERE / 'configs/pong_darwin_defconfig'))
     expected_darwin = ('cpus=7 bootcpu=1 vm_compression_limit=131072 systrace=0 launchd_unsecure_cache=1 '
                        'cpufreq=1 cpu_gov=0 thermal=2 th_trip=480 th_clear=440 th_critical=600 th_period_ms=250 '
-                       'touchscreen=1 buttons=1 ufs_native=0 ufs_write=0 gpu=0 metal=0')
+                       'touchscreen=1 buttons=1 ufs_native=0 ufs_write=0 gpu=0 metal=0 '
+                       'caenv=CA_DISABLE_ASYNCHRONOUS=1')
     for argument in expected_darwin.split():
         require(darwin.get(defconfig.key(argument)) == argument, f'pong_darwin needs {argument}')
 
