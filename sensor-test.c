@@ -21,6 +21,67 @@ read_motion(struct hakios_motion *m)
 	    bytes == sizeof(*m) && m->version == HAKIOS_MOTION_VERSION;
 }
 
+/* Use the cumulative value, since one report may cover multiple steps.
+ * A new subscription can start a new counter. */
+static int
+read_steps(const struct hakios_motion *m, uint32_t *steps)
+{
+	const struct hakios_motion_sample *s = &m->sample[HAKIOS_MOTION_STEPS];
+	float total;
+	__builtin_memcpy(&total, &s->v[0], sizeof(total));
+	if (!s->count || !(total >= 0 && total < 0x1p32f) || (uint32_t)total != total) return 0;
+	*steps = (uint32_t)total;
+	return 1;
+}
+
+static void
+step_test(uint32_t base)
+{
+	const uint32_t bit = 1u << HAKIOS_MOTION_STEPS;
+	struct hakios_motion m;
+	const struct hakios_motion_sample *s = &m.sample[HAKIOS_MOTION_STEPS];
+	uint32_t total, first, reports;
+	if (!read_motion(&m) || !(m.streaming & bit) || !read_steps(&m, &first)) goto fail;
+	total = first;
+	reports = s->count;
+	say("sensor-test: walk in place for 20 steps, then rest\n");
+	for (unsigned sec = 1; sec <= 60; sec++) {
+		sleep_us(1000000);
+		uint32_t next;
+		if (!read_motion(&m) || !(m.streaming & bit) || !read_steps(&m, &next) || next < total) goto fail;
+		if (reports != s->count || sec % 10 == 0) {
+			char line[128];
+			size_t at = append(line, 0, sizeof(line), "sensor-test: step reports=");
+			at = append_number(line, at, sizeof(line), s->count);
+			at = append(line, at, sizeof(line), " steps=");
+			at = append_number(line, at, sizeof(line), next);
+			at = append(line, at, sizeof(line), " delta=");
+			at = append_number(line, at, sizeof(line), next - first);
+			append(line, at, sizeof(line), "\n");
+			say(line);
+		}
+		total = next;
+		reports = s->count;
+	}
+	say(total > first ? "sensor-test: step count advanced\n" : "sensor-test: no step increase observed\n");
+	if (request(base)) goto fail;
+	sleep_us(2000000);
+	if (!read_motion(&m) || (m.streaming & bit)) goto fail;
+	reports = s->count;
+	sleep_us(3000000);
+	if (!read_motion(&m) || (m.streaming & bit) || reports != s->count || request(base | bit)) goto fail;
+	sleep_us(3000000);
+	if (!read_motion(&m) || !(m.streaming & bit) || reports == s->count || !read_steps(&m, &total)) goto fail;
+	char line[96];
+	size_t at = append(line, 0, sizeof(line), "sensor-test: pedometer pause and restart OK, steps=");
+	at = append_number(line, at, sizeof(line), total);
+	append(line, at, sizeof(line), "\n");
+	say(line);
+	return;
+fail:
+	say("sensor-test: pedometer sequence incomplete\n");
+}
+
 /* SSC provides float bits in microtesla. Keep the signs and print integer
  * nanotesla so the shell needs neither printf nor a floating-point library. */
 static int
@@ -144,10 +205,10 @@ sensor_test(void)
 		say("sensor-test: cannot select streams\n");
 		return;
 	}
-	/* Keep the initial ALS request during discovery, then stop and
-	 * restart it while both LSM6DSO streams continue to run. */
+	/* Keep the pedometer subscribed throughout the ALS test. */
 	const uint32_t inertial = (1u << HAKIOS_MOTION_ACCEL) | (1u << HAKIOS_MOTION_GYRO);
 	const uint32_t light = 1u << HAKIOS_MOTION_LIGHT;
+	const uint32_t steps = 1u << HAKIOS_MOTION_STEPS;
 	unsigned ready = 0;
 	uint32_t before = 0, paused = 0;
 	int restarted = 0, passed = 0;
@@ -160,11 +221,11 @@ sensor_test(void)
 		uint32_t count = m.sample[HAKIOS_MOTION_LIGHT].count;
 		if (ready == 18) {
 			before = count;
-			if (request(inertial)) break;
+			if (request(inertial | steps)) break;
 		}
 		if (ready == 21) paused = count;
 		if (ready == 25) {
-			if (!before || count != paused || (m.streaming & light) || request(inertial | light)) break;
+			if (!before || count != paused || (m.streaming & light) || request(inertial | light | steps)) break;
 		}
 		if (ready > 25 && count > paused && (m.streaming & light)) restarted = 1;
 		if (ready % 5 == 0) {
@@ -197,7 +258,8 @@ sensor_test(void)
 	}
 	say(passed ? "sensor-test: ALS startup, pause and restart OK\n" : "sensor-test: ALS sequence incomplete\n");
 	if (passed) {
-		uint32_t streams = mag_test(inertial | light);
+		step_test(inertial | light);
+		uint32_t streams = mag_test(inertial | light | steps);
 		proximity_test(streams);
 	}
 	if (request((uint32_t)saved)) say("sensor-test: cannot restore requested streams\n");

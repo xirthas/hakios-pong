@@ -26,8 +26,8 @@
 		// First non-secure sdsprpc-smd session (compute_cb13) for sensorspd.
 		fastrpc-stream = <0x541>;
 		fastrpc-iova = <0x80000000>;
-		// LSM6DSO, MMC56x3x and STK3BCX light/proximity with the timestamped registry snapshot.
-		stream-mask = <0x1f>;
+		// LSM6DSO, MMC56x3x, STK3BCX light/proximity and the SSC pedometer.
+		stream-mask = <0x3f>;
 		// Defer the initial light request while the sensor domain settles.
 		als-start-delay-ms = <10000>;
 	};
