@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import check
 import ramdisk
 
 
@@ -37,6 +38,7 @@ class TestRoot(unittest.TestCase):
         base = self.contents()
         self.assertIn('/dev', base)
         self.assertTrue(base['/sbin/launchd'][0] & 0o111)
+        check.check_static_init(base['/sbin/launchd'][1], 'test init')
         self.assertNotIn('/fw', base)
         (self.fw / 'a').write_bytes(b'one')
         (self.fw / 'sensors').mkdir()
@@ -48,6 +50,14 @@ class TestRoot(unittest.TestCase):
         self.assertEqual(result['/fw/a'][1], b'one')
         self.assertEqual(result['/fw/sensors/manifest'][1], b'two')
         self.assertEqual(self.image.stat().st_mode & 0o777, 0o600)
+
+    def test_reject_dynamic_or_malformed_init(self):
+        for cmd, size, error in [(0xe, 8, 'static'), (0x80000028, 8, 'static'),
+                                 (5, 0, 'size'), (5, 16, 'size'), (5, 8, 'thread state')]:
+            with self.subTest(cmd=cmd, size=size):
+                header = struct.pack('<8I', 0xfeedfacf, 0x0100000c, 0, 2, 1, 8, 1, 0)
+                with self.assertRaisesRegex(SystemExit, error):
+                    check.check_static_init(header + struct.pack('<II', cmd, size), 'test init')
 
     def test_sensor_manifest_and_mtimes_keep_empty_registry_files(self):
         identity = self.root / 'identity'

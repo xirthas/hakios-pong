@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Check the external Pong package against Android hardware data or in QEMU."""
+"""Check the Pong package, local Darwin boot files, Android hardware data or a QEMU boot."""
 import argparse
+from contextlib import closing
 import gzip
 import os
 from pathlib import Path
@@ -394,6 +395,64 @@ def check_xnu(kernel, board, xnu):
     print('XNU: qemu-virt, phone_first, 1 active CPU, Darwin test shell OK')
 
 
+def check_static_init(data, path):
+    """libmini _start expects the stack from XNU, not a call from dyld."""
+    require(len(data) >= 32, f'{path}: short Mach-O header')
+    magic, cpu, _, kind, count, size, flags, _ = struct.unpack_from('<8I', data)
+    require((magic, cpu, kind) == (0xfeedfacf, 0x0100000c, 2), f'{path}: expected an arm64 executable')
+    at, end = 32, 32 + size
+    require(end <= len(data), f'{path}: truncated Mach-O')
+    commands = []
+    for _ in range(count):
+        require(at + 8 <= end, f'{path}: short load command')
+        command, length = struct.unpack_from('<II', data, at)
+        require(8 <= length <= end - at, f'{path}: invalid load command size')
+        if command == 5:  # LC_UNIXTHREAD, arm_thread_state64
+            require(length >= 16 + 68 * 4 and struct.unpack_from('<II', data, at + 8) == (6, 68),
+                    f'{path}: invalid arm64 thread state')
+        commands.append(command)
+        at += length
+    # LC_UNIXTHREAD, without MH_DYLDLINK, LC_LOAD_DYLINKER or LC_MAIN.
+    require(at == end and commands.count(5) == 1 and not flags & 4 and
+            0xe not in commands and 0x80000028 not in commands,
+            f'{path}: expected static libmini entry, rebuild both images with the fixed linker')
+
+
+def check_darwin(kernel, system, root, tree):
+    """Check the packaged files before spending minutes on a USB transfer."""
+    sys.path[:0] = [str(kernel / 'tools/apfs'), str(kernel / 'arch/arm64/boot')]
+    import apfs
+    import mkidentity
+
+    for path in (system, root, tree):
+        require(path.is_file(), f'missing {path}')
+    require(system.stat().st_size <= 0xffffffff, 'System exceeds the fastboot download limit')
+    try:
+        for image, name, path in [(system, 'System', '/sbin/launchd'), (root, 'hakios', '/sbin/init')]:
+            with closing(apfs.Container(str(image))) as container:
+                volume = apfs.pick_volume(container, name)
+                entry = volume.lookup(path)
+                require(entry, f'{name}: missing {path}')
+                inode = volume.inode(entry[0])
+                require(inode.mode & 0o111, f'{name}: {path} is not executable')
+                check_static_init(inode.contents(), f'{name}{path}')
+                if name == 'System':
+                    for target in ('/sbin/launchd.darwin', '/System/Library/xpc/launchd.plist'):
+                        require(volume.lookup(target), f'System: missing {target}')
+    except apfs.ApfsError as e:
+        raise SystemExit(f'pong: {image}: {e}') from e
+    try:
+        platform, screen, sections = mkidentity.identity(tree.read_bytes())
+        props = dict(sections[0][1])
+        target = props['compatible'].split(b'\0')[0].decode('ascii')
+        model = props['model'].split(b'\0')[0].decode('ascii')
+    except (IndexError, KeyError, ValueError, struct.error) as e:
+        raise SystemExit(f'pong: expected the IPSW DeviceTree (.bin or .im4p) at {tree}') from e
+    require(target and model, 'empty hw.target or hw.product in the IPSW DeviceTree')
+    print('Darwin: static stage0 and init, launchd and job cache present, '
+          f'{target} {model} {platform} {screen[0]}x{screen[1]}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--kernel', type=Path, default=HERE.parent / 'hakios-xnu-kernel')
@@ -401,6 +460,8 @@ def main():
     parser.add_argument('--android-kernel', type=Path, help='Nothing kernel_sm8475 source directory')
     parser.add_argument('--qemu', action='store_true', help='build and run a loader-only smoke test')
     parser.add_argument('--xnu', type=Path, help='also boot this XNU kernel on qemu-virt with phone_first')
+    parser.add_argument('--darwin', nargs=3, type=Path, metavar=('SYSTEM', 'ROOT', 'DEVICETREE'),
+                        help='check the two Darwin APFS images and IPSW device tree without using the phone')
     args = parser.parse_args()
     kernel = args.kernel.resolve()
     require((kernel / 'tools/boards.py').is_file(), 'pass the kernel checkout with --kernel')
@@ -457,6 +518,8 @@ def main():
     require({m['hz']: m.get('interval') for m in light.get('modes', [])} == {60: 2, 90: 1, 120: 1} and
             light.get('te_pin') == 86, 'expected fixed 60, 90 and 120 Hz modes with TE feedback')
     print('External package pong (sm8475) OK', flush=True)
+    if args.darwin:
+        check_darwin(kernel, *args.darwin)
     if args.dtb:
         check_fdt(args.dtb, board, socs['pong'])
     if args.android_kernel:
