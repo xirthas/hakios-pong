@@ -366,6 +366,88 @@ CoreData сообщил `database or disk is full` при записи в `/var`
 штатный bootloader через `fastboot -s xnuloader reboot bootloader`.
 Записи на разделы телефона не выполнялись.
 
+### Darwin на A065 с 12 ГиБ
+
+На этой ревизии Pong команда `oem memmap` показала 10 501 МиБ свободной
+памяти UEFI в нескольких диапазонах. Самый большой непрерывный диапазон
+типа 7 — `[0x840000000, 0xa80000000)`, 9 216 МиБ. Ниже расположен резерв
+гипервизора `[0x830000000, 0x840000000)`. Загрузчик выбирает один
+диапазон по карте прошивки. Адреса и объём RAM в коде платы не задаются.
+
+В обычной сборке действует предел 7,75 ГиБ для совместимости со старым
+ядром. С коммита `919a24a3` начальные таблицы XNU вмещают до 12 ГиБ.
+Сборка `--large-memory` разрешает использовать увеличенное окно.
+На этом телефоне UEFI подтвердила выделение 9 ГиБ (`claim status 0`).
+После резерва в 1 МиБ под журнал паники XNU получает 9 215 МиБ
+(`max_mem_actual 0x23ff00000`), в том числе оба диска в памяти.
+Выигрыш относительно обычной сборки составил 1 280 МиБ.
+
+**Нужны новое ядро и профиль `pong_darwin`.** Без лимита компрессора
+в `175328-run.log` произошла паника `kmem_range_init` при размещении
+`kmem_data_private_range`. В этой конфигурации XNU по умолчанию
+резервирует для компрессора виртуальный диапазон порядка всей физической
+памяти. Для остальных областей ядра не хватило виртуального адресного
+пространства. Параметр `vm_compression_limit=131072` ограничивает пул
+компрессора до 2 ГиБ при размере страницы VM 16 КиБ. Физическое окно
+остаётся прежним. Этот параметр также может быть полезен с обычным
+загрузчиком, но отдельно на 7,75 ГиБ он не проверялся.
+
+Для повторения нужны оба исправленных APFS и `identity.bin` из раздела
+выше, подготовленные [среда Mu и инструменты сборки](uefi/README.md#повторная-сборка).
+Из общего каталога репозиториев при подключённом Pong в штатном fastboot
+выполните
+
+```sh
+export HAKIOS_DEVICES="$PWD/hakios-pong" BENCH_BOARD=pong
+make -C hakios-xnu-kernel kernel-check
+uefi-pong/.venv/bin/python hakios-pong/uefi/build.py --large-memory
+export BENCH_KERNEL="$PWD/xnu-12377-hakios/BUILD/obj/mach.development.bcm2837"
+export BENCH_DEFCONFIG="$HAKIOS_DEVICES/configs/pong_darwin_defconfig"
+export BENCH_RAMDISK="$PWD/ios27/root26-static.apfs" BENCH_IDENTITY="$PWD/ios27/identity.bin"
+export BENCH_HOME=fastboot
+fastboot boot hakios-pong/build/large-memory/pong-usb.img
+fastboot -s xnuloader getvar board
+```
+
+После ответа `board: pong` передайте System и запустите XNU. Для теста
+без периодических стеков уберите строку с `BENCH_CMDLINE`.
+
+```sh
+hakios-xnu-kernel/bench ramdisk "$PWD/ios27/system27-static.apfs"
+BENCH_SECS=600 BENCH_FOLLOW=6 BENCH_FOLLOW_KEEP=1 \
+  BENCH_CMDLINE="ustacks=SpringBoard ustacks_at=30 ustacks_ms=8000 ustacks_threads=1 stacks=SpringBoard cpuload=3000" \
+  hakios-xnu-kernel/bench run
+```
+
+При штатном завершении дождитесь `result: returned` и выполните
+`fastboot -s xnuloader reboot bootloader`. Разделы не нужны.
+
+#### Что показал запуск на семи ядрах
+
+В `175644-run.log.live` все семь процессоров работали, 35 проверок
+прошли без ошибок. Сохранены 96 снимков журнала за 584 секунды из
+запланированных 600. Максимум TSENS составил 57,7 °C. В этих снимках
+нет сообщений `database or disk is full` и `ramfs: page allocation failed`.
+Относительно старого теста изменились одновременно физическое окно
+и резерв компрессора. Вклад каждого изменения по отдельности не измерен.
+
+Пользователь подтвердил рабочий стол, открытие настроек и шторки.
+В логе есть запуск `Preferences` и события Goodix. С `gpu=0 metal=0`
+используется программная отрисовка без Liquid Glass.
+
+При открытии недавних приложений в 18:03:57 `backboardd[36]` получил
+SIGABRT. Перед ним зафиксировано `Assertion failed: (found != slist->end ())`
+в `push_surface`, `ogl-context.cpp:1309`. После вычитания сдвига
+`0x16d00000` в стеке QuartzCore 24B119 видны
+`CA::OGL::AsynchronousNode::retain_surface` и `CA::OGL::ImagingNode::render`.
+Затем `runningboardd[31]` завершил SpringBoard (32) и настройки (420).
+SpringBoard стартовал повторно с PID 495. На экране остался индикатор
+загрузки. Причина нарушения проверки в QuartzCore ещё не установлена.
+
+Пользователь выключил телефон кнопкой питания. Сохранился живой журнал
+до 18:06:28, финального лога с возвратом в загрузчик нет. В доступной
+части журнала паники XNU нет.
+
 ## Граница проверки
 
 Перед запуском XNU на настоящем телефоне стоит учесть [задачи по UEFI и памяти](pong/README.md#перед-первым-запуском). Для временной загрузки подготовлен только `build/pong-usb.img` без ядра XNU. Не публикуйте DTB, файлы прошивки, IPSW и сгенерированную идентификацию устройства.

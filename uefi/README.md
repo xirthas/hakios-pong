@@ -30,6 +30,13 @@ hakios-xnu-kernel/tools/boards.py doctor pong
 
 Результат — `hakios-pong/build/pong-usb.img`. Сценарий также устанавливает `SILICIUM_UEFI.fd`, `BootShim.bin` и `device-tree.dtb` в `hakios-xnu-kernel/firmware/pong/uefi/`. Эти файлы, образ и vendor-драйверы не публикуются в Git.
 
+Для [Darwin на A065 с 12 ГиБ](../BUILDING.md#darwin-на-a065-с-12-гиб)
+есть отдельный вариант `python hakios-pong/uefi/build.py --large-memory`.
+Он помещает USB-образ в `hakios-pong/build/large-memory/pong-usb.img`.
+Сначала пересоберите XNU с коммитом `919a24a3` и используйте профиль
+`pong_darwin`. Старое ядро и запуск с прежним размером резерва компрессора
+для этого образа не подходят. Обычная сборка сохраняет ограничение 7,75 ГиБ.
+
 - В сборку входит Android DTB из `Resources/DTBs/pong.dts`. Его `qcom,msm-id` и `qcom,board-id` сверены с A065. Отдельное дерево Linux для DtPlatformDxe в выбранной ревизии отсутствует. Этот модуль, компоненты UniXNU, DarwinBoot и путь через initrd исключены из образа.
 - BootShim переносит FD в `[0xa7100000, 0xa7400000)` и XNUP в `[0xb0000000, 0xb4000000)`. Чтобы не затереть исполняемые инструкции при перекрытии, он переносит код копирования в свободную страницу резерва. Последние 4096 байт XNUP оставляет свободными `mkboot.py`. Mu получает для XNUP дескриптор `EfiReservedMemoryType`.
 - После подготовки консоли BootManagerLib проверяет размеры всех записей и вызывает `LoadImage` и `StartImage` для `loader.efi` из RAM. Сценарий проверяет наличие в FV имён загрузчика и области памяти, а также GUID USB Qualcomm. Это статическая проверка.
