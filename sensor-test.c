@@ -34,6 +34,98 @@ read_steps(const struct hakios_motion *m, uint32_t *steps)
 	return 1;
 }
 
+static int
+live_requested(void)
+{
+	char args[2048];
+	if (!sysctl_string("kern.bootargs", args, sizeof(args))) return 0;
+	for (char *p = args; *p;) {
+		while (*p == ' ') p++;
+		char *word = p;
+		while (*p && *p != ' ') p++;
+		if (*p) *p++ = 0;
+		if (same(word, "steps_live=1")) return 1;
+	}
+	return 0;
+}
+
+/* Use the video console. Draw only the digits that changed to avoid
+ * flooding the loader log. Each pixel occupies 6 x 3 character cells. */
+static void
+step_digits(uint32_t value, uint32_t previous)
+{
+	static const unsigned char glyph[10][5] = {
+		{7,5,5,5,7}, {2,6,2,2,7}, {7,1,7,4,7}, {7,1,7,1,7}, {5,5,7,1,1},
+		{7,4,7,1,7}, {7,4,7,5,7}, {7,1,1,1,1}, {7,5,7,5,7}, {7,5,7,1,7},
+	};
+	if (value > 999) return;
+	for (unsigned d = 0, div = 100; d < 3; d++, div /= 10) {
+		unsigned digit = value / div % 10;
+		if (previous <= 999 && previous / div % 10 == digit) continue;
+		for (unsigned y = 0; y < 15; y++) {
+			char line[96];
+			size_t at = append(line, 0, sizeof(line), "\033[");
+			at = append_number(line, at, sizeof(line), 60 + y);
+			at = append(line, at, sizeof(line), ";");
+			at = append_number(line, at, sizeof(line), 35 + 24 * d);
+			at = append(line, at, sizeof(line), "H");
+			for (unsigned x = 0; x < 3; x++) {
+				int on = glyph[digit][y / 3] & (4u >> x);
+				at = append(line, at, sizeof(line), on ? "\033[47m      " : "\033[40m      ");
+			}
+			append(line, at, sizeof(line), "\033[0m");
+			say(line);
+		}
+	}
+}
+
+/* Keep one subscription throughout. A change on screen means the hub
+ * reported a new total. Do not generate steps from acceleration here. */
+static void
+live_steps(void)
+{
+	const uint32_t bit = 1u << HAKIOS_MOTION_STEPS;
+	struct hakios_motion m;
+	uint32_t total = 0, previous = 1000;
+	say("sensor-test: waiting for the pedometer\n");
+	for (unsigned i = 0; ; i++) {
+		if (i >= 300 || !read_motion(&m)) {
+			say("sensor-test: no pedometer report\n");
+			return;
+		}
+		if ((m.streaming & bit) && read_steps(&m, &total)) break;
+		sleep_us(100000);
+	}
+	say("\033[2J\033[95;r\033[55;54H P O N G    /    S T E P S ");
+	int64_t end = now_us() + 90000000;
+	unsigned last = 0;
+	for (;;) {
+		int64_t left = end - now_us();
+		if (left <= 0) break;
+		if (!read_motion(&m) || !(m.streaming & bit) || !read_steps(&m, &total) || total > 999) {
+			say("\033[80;51H   SENSOR UNAVAILABLE        \033[r\033[96;1H\n");
+			return;
+		}
+		unsigned seconds = (unsigned)((left + 999999) / 1000000);
+		if (seconds != last || previous != total) {
+			if (previous != total) step_digits(total, previous);
+			char line[128];
+			size_t at = append(line, 0, sizeof(line), "\033[80;51H   LIVE   /   ");
+			at = append_number(line, at, sizeof(line), seconds);
+			at = append(line, at, sizeof(line), " s remaining    \033[96;1Hsensor-test: live steps=");
+			at = append_number(line, at, sizeof(line), total);
+			at = append(line, at, sizeof(line), " remaining=");
+			at = append_number(line, at, sizeof(line), seconds);
+			append(line, at, sizeof(line), "   \n");
+			say(line);
+			last = seconds;
+			previous = total;
+		}
+		sleep_us(100000);
+	}
+	say("\033[80;51H     DONE   /   FINAL COUNT       \033[r\033[96;1H\nsensor-test: live steps finished\n");
+}
+
 static void
 step_test(uint32_t base)
 {
@@ -272,7 +364,8 @@ start_with_stack(long *stack)
 		long fd = syscall6(SYS_open, (long)"/dev/console", O_RDWR | O_NOCTTY, 0, 0, 0, 0);
 		if (fd >= 0) {
 			console = (int)fd;
-			sensor_test();
+			if (live_requested()) live_steps();
+			else sensor_test();
 			syscall6(SYS_close, fd, 0, 0, 0, 0, 0);
 		}
 	}
