@@ -170,6 +170,7 @@ def test_builder(tmp, test):
             (init / includes.get(src.name, src.name)).symlink_to(src)
     if test == 'sensor-test.c':
         (init / 'motion.h').symlink_to(KERNEL / 'include/board/motion.h')
+        (init / 'backlight_core.h').symlink_to(KERNEL / 'drivers/board/backlight_core.h')
     (init / test).symlink_to(PORT / test)
     return script
 

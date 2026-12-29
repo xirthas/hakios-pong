@@ -68,6 +68,10 @@ class TestRoot(unittest.TestCase):
                 archive.addfile(info, io.BytesIO(data))
         ramdisk.build([], self.image, sensor_data=self.root)
         result = self.contents()
+        program = result['/sbin/launchd'][1]
+        for key in (b'steps_live=1', b'auto_live=1', b'hw.backlight.auto', b'hw.backlight.als',
+                    b'hw.backlight.shown', b'hw.backlight.raw'):
+            self.assertIn(key, program)
         lines = result['/fw/sensors/manifest'][1].decode().splitlines()
         self.assertEqual(lines, sorted(lines))
         times = struct.unpack(f'<{len(lines)}Q', result['/fw/sensors/mtimes'][1])

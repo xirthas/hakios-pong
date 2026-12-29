@@ -4,6 +4,7 @@
 #undef start_with_stack
 #include "workers.h"
 #include "motion.h"
+#include "backlight_core.h"
 
 static long
 request(uint32_t mask)
@@ -35,7 +36,7 @@ read_steps(const struct hakios_motion *m, uint32_t *steps)
 }
 
 static int
-live_requested(void)
+live_requested(const char *option)
 {
 	char args[2048];
 	if (!sysctl_string("kern.bootargs", args, sizeof(args))) return 0;
@@ -44,7 +45,7 @@ live_requested(void)
 		char *word = p;
 		while (*p && *p != ' ') p++;
 		if (*p) *p++ = 0;
-		if (same(word, "steps_live=1")) return 1;
+		if (same(word, option)) return 1;
 	}
 	return 0;
 }
@@ -52,7 +53,7 @@ live_requested(void)
 /* Use the video console. Draw only the digits that changed to avoid
  * flooding the loader log. Each pixel occupies 6 x 3 character cells. */
 static void
-step_digits(uint32_t value, uint32_t previous)
+live_digits(uint32_t value, uint32_t previous)
 {
 	static const unsigned char glyph[10][5] = {
 		{7,5,5,5,7}, {2,6,2,2,7}, {7,1,7,4,7}, {7,1,7,1,7}, {5,5,7,1,1},
@@ -108,7 +109,7 @@ live_steps(void)
 		}
 		unsigned seconds = (unsigned)((left + 999999) / 1000000);
 		if (seconds != last || previous != total) {
-			if (previous != total) step_digits(total, previous);
+			if (previous != total) live_digits(total, previous);
 			char line[128];
 			size_t at = append(line, 0, sizeof(line), "\033[80;51H   LIVE   /   ");
 			at = append_number(line, at, sizeof(line), seconds);
@@ -124,6 +125,114 @@ live_steps(void)
 		sleep_us(100000);
 	}
 	say("\033[80;51H     DONE   /   FINAL COUNT       \033[r\033[96;1H\nsensor-test: live steps finished\n");
+}
+
+static int
+set_auto(uint32_t value)
+{
+	const char *key = "hw.backlight.auto";
+	return !syscall6(SYS_sysctlbyname, (long)key, (long)length(key), 0, 0, (long)&value, sizeof(value));
+}
+
+/* The backlight retains its last reading on unsubscribe. Require a live
+ * SSC stream and a hardware source before switching out of manual mode. */
+static int
+light_ready(void)
+{
+	struct hakios_motion m;
+	char source[48];
+	return read_motion(&m) && (m.streaming & (1u << HAKIOS_MOTION_LIGHT)) &&
+	    m.sample[HAKIOS_MOTION_LIGHT].count &&
+	    sysctl_string("hw.backlight.als", source, sizeof(source)) && same(source, "stk_stk3bcx");
+}
+
+/* apply() publishes shown before the DCS transfer finishes and raw
+ * afterwards. Retry a split sample during a ramp. Use the same conversion
+ * as the driver with the normal DBV range from pong/board.dts. */
+static int
+read_brightness(uint64_t *shown, uint64_t *raw)
+{
+	for (unsigned i = 0; i < 10; i++) {
+		if (!sysctl_number("hw.backlight.shown", shown) || *shown > BL_LEVEL_MAX ||
+		    !sysctl_number("hw.backlight.raw", raw)) return 0;
+		if (*raw == bl_level_to_raw((uint32_t)*shown, 10, 4079)) return 1;
+		sleep_us(5000);
+	}
+	return 0;
+}
+
+static void
+live_brightness(void)
+{
+	char backend[16];
+	uint64_t saved, level, initial_raw, automatic, offset, mlx, shown, raw;
+	const char *key = "hw.backlight.auto";
+	if (!sysctl_string("hw.backlight.backend", backend, sizeof(backend)) || !same(backend, "dcs") ||
+	    !sysctl_number(key, &saved) || !sysctl_number("hw.backlight.level", &level)) {
+		say("auto-test: need hardware brightness (backlight=2)\n");
+		return;
+	}
+	say("auto-test: waiting for STK3BCX\n");
+	for (unsigned i = 0; i < 450 && !light_ready(); i++) sleep_us(100000);
+	if (!light_ready() || !read_brightness(&shown, &initial_raw) || (!saved && shown != level)) {
+		say("auto-test: missing light stream or panel output\n");
+		return;
+	}
+	if (!saved && !set_auto(1)) {
+		say("auto-test: cannot enable automatic brightness\n");
+		return;
+	}
+	say("\033[2J\033[95;r\033[55;54H AUTO BRIGHTNESS   /   % \033[96;1H\nauto-test: STK3BCX + DCS\n");
+	if (sysctl_number("hw.backlight.offset", &offset)) {
+		int32_t shift = (int32_t)offset;
+		say(shift < 0 ? "auto-test: offset=-" : "auto-test: offset=");
+		say_number(shift < 0 ? -(int64_t)shift : shift);
+		say("\n");
+	}
+	uint32_t previous = 1000;
+	int64_t end = now_us() + 90000000;
+	int ok = 1;
+	while (now_us() < end) {
+		if (!light_ready() || !sysctl_number(key, &automatic) || !automatic ||
+		    !sysctl_number("hw.backlight.lux", &mlx) || !read_brightness(&shown, &raw)) {
+			ok = 0;
+			break;
+		}
+		uint32_t percent = (uint32_t)(shown + 5) / 10;
+		if (percent != previous) live_digits(percent, previous);
+		previous = percent;
+		char line[192];
+		int64_t left = end - now_us();
+		size_t at = append(line, 0, sizeof(line), "\033[80;47H LIVE   /   ");
+		at = append_number(line, at, sizeof(line), left > 0 ? (left + 999999) / 1000000 : 0);
+		at = append(line, at, sizeof(line), " s    /    ");
+		uint64_t hundredths = (mlx + 5) / 10;
+		at = append_number(line, at, sizeof(line), hundredths / 100);
+		at = append(line, at, sizeof(line), hundredths % 100 < 10 ? ".0" : ".");
+		at = append_number(line, at, sizeof(line), hundredths % 100);
+		at = append(line, at, sizeof(line), " lux      \033[96;1Hauto-test: mlx=");
+		at = append_number(line, at, sizeof(line), mlx);
+		at = append(line, at, sizeof(line), " shown=");
+		at = append_number(line, at, sizeof(line), shown);
+		at = append(line, at, sizeof(line), " raw=");
+		at = append_number(line, at, sizeof(line), raw);
+		append(line, at, sizeof(line), "       \n");
+		say(line);
+		sleep_us(500000);
+	}
+	say("\033[80;47H          END OF AUTO TEST                  \033[r\033[96;1H\n");
+	if (!saved) {
+		int off = set_auto(0);
+		sleep_us(2000000);
+		if (!off || !sysctl_number(key, &automatic) || automatic ||
+		    !sysctl_number("hw.backlight.offset", &offset) || offset ||
+		    !read_brightness(&shown, &raw) || shown != level || raw != initial_raw) {
+			say("auto-test: manual brightness restore failed\n");
+			return;
+		}
+		say("auto-test: manual brightness restored\n");
+	}
+	say(ok ? "auto-test: observation complete\n" : "auto-test: light or display unavailable\n");
 }
 
 static void
@@ -364,7 +473,8 @@ start_with_stack(long *stack)
 		long fd = syscall6(SYS_open, (long)"/dev/console", O_RDWR | O_NOCTTY, 0, 0, 0, 0);
 		if (fd >= 0) {
 			console = (int)fd;
-			if (live_requested()) live_steps();
+			if (live_requested("auto_live=1")) live_brightness();
+			else if (live_requested("steps_live=1")) live_steps();
 			else sensor_test();
 			syscall6(SYS_close, fd, 0, 0, 0, 0, 0);
 		}
