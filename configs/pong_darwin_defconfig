@@ -1,0 +1,23 @@
+# Darwin in RAM with the large-memory USB loader. Leave CPU0 for live USB.
+include phone_first
+cpus=7
+bootcpu=1
+systrace=0
+launchd_unsecure_cache=1
+# XNU uses 16 KiB VM pages. Reserve 2 GiB of compressor space so the
+# larger physical map and the other kernel VA ranges still fit together.
+vm_compression_limit=131072
+cpufreq=1
+cpu_gov=0
+park_small=1
+cpu_spill=1
+thermal=2
+th_trip=480
+th_clear=440
+th_critical=600
+th_period_ms=250
+rtc=1
+buttons=1
+touchscreen=1
+ufs_native=0
+ufs_write=0

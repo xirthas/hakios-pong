@@ -326,17 +326,25 @@ def check_fdt(path, board, soc):
     print('FDT: panel, framebuffer, GIC, CPU, EPSS, RPMh, SPMI, keys, RTC, TSENS, DISPCC, DCS brightness, 60/90/120 Hz, Awinic, PM8350C torch, Goodix, ADSP, SLPI and FastRPC OK', flush=True)
 
 
-def build_loader(kernel):
+def build_loader(kernel, *, large_memory=False):
     from Library import OcDuetLib
 
     # Use a public placeholder even if an identity from a private IPSW is already present.
     loader = kernel / 'arch/arm64/boot'
-    identity = OUT / 'placeholder.h'
+    # Keep the loader that requires larger bootstrap tables separate from
+    # the default USB image and the QEMU smoke-test loader.
+    out = OUT / 'large-memory' if large_memory else OUT
+    out.mkdir(parents=True, exist_ok=True)
+    identity = out / 'placeholder.h'
     identity.write_bytes(subprocess.check_output([sys.executable, loader / 'mkidentity.py', '--placeholder']))
-    env = dict(os.environ, LOADER_OUT=str(OUT), LOADER_IDENTITY=str(identity),
-               LOADER_CFLAGS=f'-DPAYLOAD_BASE={PAYLOAD:#x}ULL -DPAYLOAD_MAX_SIZE={OcDuetLib.PAYLOAD_MAX:#x}ULL')
+    flags = f'-DPAYLOAD_BASE={PAYLOAD:#x}ULL -DPAYLOAD_MAX_SIZE={OcDuetLib.PAYLOAD_MAX:#x}ULL'
+    if large_memory:
+        require('LOADER_LARGE_MEMORY' in (loader / 'src/conventions.h').read_text(),
+                'update the kernel checkout and rebuild XNU with larger bootstrap tables first')
+        flags += ' -DLOADER_LARGE_MEMORY=1'
+    env = dict(os.environ, LOADER_OUT=str(out), LOADER_IDENTITY=str(identity), LOADER_CFLAGS=flags)
     subprocess.run([loader / 'build.sh'], cwd=kernel, env=env, check=True)
-    return OUT / 'loader.efi'
+    return out / 'loader.efi'
 
 
 def smoke(kernel, board):
@@ -476,6 +484,13 @@ def main():
     for argument in expected.split():
         require(profile.get(defconfig.key(argument)) == argument, f'pong_8 needs {argument}')
     require('bootcpu' not in profile and 'cpumask' not in profile, 'pong_8 needs all CPUs including CPU0')
+
+    darwin = defconfig.arguments(str(HERE / 'configs/pong_darwin_defconfig'))
+    expected_darwin = ('cpus=7 bootcpu=1 vm_compression_limit=131072 systrace=0 launchd_unsecure_cache=1 '
+                       'cpufreq=1 cpu_gov=0 thermal=2 th_trip=480 th_clear=440 th_critical=600 th_period_ms=250 '
+                       'touchscreen=1 buttons=1 ufs_native=0 ufs_write=0 gpu=0 metal=0')
+    for argument in expected_darwin.split():
+        require(darwin.get(defconfig.key(argument)) == argument, f'pong_darwin needs {argument}')
 
     auto = defconfig.arguments(str(HERE / 'configs/pong_auto_defconfig'))
     expected_auto = ('cpus=1 bootcpu=1 adsp=1 slpi=1 sensors=1 fb_scan=1 backlight=2 '

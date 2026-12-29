@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build the USB loader and package the firmware exported by uefi-pong."""
+import argparse
 import hashlib
 import os
 from pathlib import Path
@@ -33,6 +34,10 @@ def build_firmware(uefi):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--large-memory', action='store_true',
+                        help='allow up to 12 GiB of contiguous RAM, requires rebuilt XNU with 28 bootstrap pages')
+    args = parser.parse_args()
     os.environ['HAKIOS_DEVICES'] = str(PORT)
     found = next((p for p in boards.board_files() if p.parent.name == 'pong'), None)
     require(found and found.resolve() == PORT / 'pong/board.dts', 'a local copy shadows this package')
@@ -40,7 +45,7 @@ def main():
     board = devices['pong']
     OUT.mkdir(exist_ok=True)
     build_firmware(board['uefi'])
-    loader = build_loader(KERNEL)
+    loader = build_loader(KERNEL, large_memory=args.large_memory)
     boot = KERNEL / 'arch/arm64/boot'
     firmware = KERNEL / 'firmware/pong/uefi'
     firmware.mkdir(parents=True, exist_ok=True)
@@ -48,8 +53,8 @@ def main():
     check_reboot_reason(OcDeviceTreeLib.parse_dtb(tree.read_bytes()), socs['pong']['spmi'])
     for path in (fd, shim, tree):
         (firmware / path.name).write_bytes(path.read_bytes())
-    payload = OUT / 'pong-usb.payload'
-    output = OUT / 'pong-usb.img'
+    payload = loader.parent / 'pong-usb.payload'
+    output = loader.parent / 'pong-usb.img'
     subprocess.run([sys.executable, boot / 'mkpayload.py', '--usb', '-o', payload, f'loader.efi={loader}'],
                    cwd=KERNEL, check=True)
     subprocess.run([sys.executable, boot / 'mkboot.py', '--board', 'pong', '-p', payload, '-o', output],
