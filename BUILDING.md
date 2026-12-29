@@ -168,6 +168,204 @@ BENCH_BOARD=pong BENCH_DEFCONFIG=phone_first BENCH_CMDLINE=rd=md0 \
 
 Ядро смонтировало `md0`, выполнило тестовый `/sbin/launchd` с PID 1 и вывело приглашение оболочки. По истечении 60 секунд загрузчик сообщил `result: returned 18452 0`. Паники не было. Ранний поиск `interrupt-controller` и `cpu-debug-interface` сообщил об отсутствии узлов, затем инициализировался GICv3 с таймером PPI 27. Создание swap-файла не удалось. В логе есть три сообщения `hakios: user exception` перед приглашением оболочки. Обработчик в `osfmk/arm64/sleh.c` выводит их до завершения обработки исключений. Эти сообщения не помешали запуску PID 1.
 
+## Darwin 27.2 и SpringBoard
+
+### Почему падал PID 1
+
+В `134404-run.log` с образом 24B119 ядро смонтировало System на `md0`.
+Имя `launchd[1]` относится к `/sbin/launchd` из `init/stage0.c`. Его
+задача — смонтировать второй диск `md1` в `/hakios` и передать управление
+`/hakios/sbin/init`. Уже тот запускает Apple `/sbin/launchd.darwin`.
+
+В первом запуске до монтирования `md1` дело не дошло. `namespace 2 subcode 0x5`
+означал SIGTRAP. После вычитания сдвига shared cache из PC
+(`0x19f40e504 - 0x1ee84000 = 0x18058a504`) адрес в кэше 24B119 попадает
+на `brk #1` в `_xzm_main_malloc_zone_create.cold.3`. Причина в сообщении
+`BUG IN LIBMALLOC: couldn't find executable_boothash`. XNU формирует этот
+параметр при наличии CDHash. У старого `stage0` отсутствовал `LC_CODE_SIGNATURE`,
+а прежняя обёртка LLVM теряла `-static`. Вместо прямого входа в `_start` запускался
+`dyld`, который доходил до инициализации malloc.
+
+С коммита ядра `cc6a2346` обёртка `kernel/host/llvm/ld` использует
+`place-kernel.py --program` для статических программ. Менять код XNU или
+Apple `launchd` для этого не потребовалось.
+
+### Идентификация для Apple launchd
+
+В `123339-run.log` исправленный `stage0` смонтировал `md1`. Процесс
+`/hakios/sbin/init` прошёл 35 проверок без ошибок и запустил Apple
+`launchd.darwin`. При использовании USB-загрузчика с `--placeholder` без
+идентификации в XNUP уже этот процесс завершился с `namespace 35 subcode 0x6`
+и сообщением `failed to query hardware target: 22`. В журнале виден
+`sysctl` с MIB `6 26` (`hw.target`), вернувший `EINVAL`. На ARM64
+`IODTPlatformExpert::getTargetName` получает имя из первого элемента
+`compatible` в корне дерева. В исходном запуске `134404-run.log` модель уже
+была задана. Это отдельная проблема загрузчика с заглушкой.
+
+Передавайте `BENCH_IDENTITY` из того же IPSW с каждым запуском. Для
+`iPhone12,1` это `Firmware/all_flash/DeviceTree.n104ap.im4p` или уже
+распакованный `DeviceTree.bin` (N104AP, t8030, 828 × 1792, масштаб 2).
+Публиковать эти данные вместе с платой или загрузчиком не нужно.
+
+### Повторная сборка и запуск
+
+Для ранее подготовленного [окружения Darwin 27.2](https://github.com/xirthas/hakios-xnu-kernel/blob/383e4dc8/darwin/README.md#fitting-the-system-image-in-one-fastboot-download)
+с LLVM, библиотеками и кэшем 24B119 пересоберите **оба** диска. Обновление
+одного ядра оставит старый `stage0` в System. Для сборки в каталоге
+`hakios-xnu-kernel` используйте отдельное рабочее дерево для System.
+Скрипт сборки малого диска перезаписывает `root26-darwin.apfs`,
+`root26-darwin-tree` и `jobs26` в `$IOS`. Если нужны исходные артефакты,
+работайте с копией каталога `ios27`.
+
+```sh
+export IOS="$(realpath ../ios27)" OBJ="$(realpath ../ios27/obj)"
+BOARD='' SHARE=1 bash darwin/userland/root26-darwin.sh
+cp "$IOS/root26-darwin.apfs" "$IOS/root26-static.apfs"
+PRUNE_4G=1 LAUNCHDAEMONS="$IOS/jobs26" WORK="$IOS/image-tree-static" \
+  python3 darwin/tools/mkimage26.py --prune "$IOS/system27-static.apfs"
+```
+
+До передачи по USB проверьте содержимое готовых APFS и подготовьте
+идентификацию для XNUP. Первый вызов читает исходный DeviceTree из IPSW.
+Второй записывает локальный файл IDNT для `bench`.
+
+```sh
+python3 ../hakios-pong/check.py --darwin "$IOS/system27-static.apfs" \
+  "$IOS/root26-static.apfs" "$IOS/DeviceTree.bin"
+python3 arch/arm64/boot/mkidentity.py --blob "$IOS/identity.bin" "$IOS/DeviceTree.bin"
+```
+
+Проверка ищет у `stage0` и `init` вход `LC_UNIXTHREAD` без
+`LC_LOAD_DYLINKER` и `LC_MAIN`, проверяет наличие Apple `launchd.darwin`
+и кэша заданий, выводит модель и `hw.target` для сверки с IPSW.
+У Apple `launchd.darwin` вход через dyld штатный.
+При отладке использованы отдельные копии исходных деревьев с заменой
+только пяти программ libmini. Размер System остался 4 284 829 696 байт.
+
+После свежего `fastboot boot` и проверки `board: pong` на `xnuloader`
+выполните из того же каталога
+
+```sh
+export HAKIOS_DEVICES="$(realpath ../hakios-pong)" BENCH_BOARD=pong BENCH_DEFCONFIG=phone_first
+export BENCH_KERNEL="$(realpath ../xnu-12377-hakios/BUILD/obj/mach.development.bcm2837)"
+export BENCH_RAMDISK="$IOS/root26-static.apfs" BENCH_HOME=fastboot
+export BENCH_IDENTITY="$IOS/identity.bin"
+./bench ramdisk "$IOS/system27-static.apfs"
+BENCH_SECS=300 BENCH_FOLLOW=6 \
+  BENCH_CMDLINE="cpus=1 bootcpu=1 systrace=0 launchd_unsecure_cache=1 ufs_native=0 ufs_write=0" ./bench run
+fastboot -s xnuloader reboot bootloader
+```
+
+Для восьми ядер сохраните те же переменные окружения и замените команду
+`./bench run` вместе с её параметрами на следующую. Для каждого нового
+запуска XNU заново загрузите USB-образ через `fastboot boot` и передайте
+System через `./bench ramdisk`.
+
+```sh
+BENCH_DEFCONFIG="$HAKIOS_DEVICES/configs/pong_8_defconfig" \
+  BENCH_SECS=300 BENCH_FOLLOW='' \
+  BENCH_CMDLINE="systrace=0 cpu_gov=0 thermal=2 th_trip=480 th_clear=440 th_critical=600 th_period_ms=250 cpuload=3000 launchd_unsecure_cache=1 ufs_native=0 ufs_write=0" ./bench run
+```
+
+Этот вариант включает Goodix и кнопки. Управление частотами передано
+термоограничителю с порогами 48 и 44 °C. В обоих вариантах GPU выключен.
+При `cpus=1 bootcpu=1` загрузчик остаётся на отдельном ядре. Во втором
+терминале с тем же окружением можно получить кадр командой
+`./bench screenshot /tmp/pong.png` или завершить тест через `./bench stop`.
+При `cpus=8` без `bootcpu` загрузчик передаёт XNU и своё ядро.
+USB-команды в это время недоступны. Выставьте конечный `BENCH_SECS`
+и дождитесь `result: returned` и выгрузки журнала перед возвратом
+в штатный bootloader. В тесте `BENCH_FOLLOW=6` не дал промежуточных
+снимков журнала, поэтому в примере периодический опрос отключён.
+
+Для отладки SpringBoard с семью ядрами оставьте CPU0 загрузчику.
+Вместо команды запуска для восьми ядер используйте
+
+```sh
+BENCH_DEFCONFIG="$HAKIOS_DEVICES/configs/pong_8_defconfig" \
+  BENCH_SECS=200 BENCH_FOLLOW=6 BENCH_FOLLOW_KEEP=1 \
+  BENCH_CMDLINE="cpus=7 bootcpu=1 systrace=0 ustacks=SpringBoard ustacks_at=30 ustacks_ms=8000 ustacks_threads=1 stacks=SpringBoard cpu_gov=0 thermal=2 th_trip=480 th_clear=440 th_critical=600 th_period_ms=250 cpuload=3000 launchd_unsecure_cache=1 ufs_native=0 ufs_write=0" ./bench run
+```
+
+Этот вариант позволяет делать снимки экрана через USB во время работы XNU.
+С 30-й секунды ядро раз в восемь секунд пишет стек первого потока
+SpringBoard в кольцевой буфер сообщений. Ранние записи могут быть вытеснены.
+
+### Результаты на A065
+
+В `123713-run.log` на одном ядре с `phone_first` загрузчик получил
+идентификацию из XNUP (`t8030, 828x1792`). Прошли 35 проверок init.
+Apple `launchd` выполнил задачи `keybag`, `usermanagerd` и принял кэш
+служб. Через 35 секунд после старта в журнале появилось
+`Early boot complete. Continuing system boot.` Затем стартовали
+SpringBoard и `backboardd`. Последний создал графические поверхности BGRA
+828 × 1792. Примерно через полторы минуты на экране появился логотип Apple.
+В этом тесте работали SpringBoard (PID 35) и `backboardd` (PID 40).
+Анимация достигла 31 кадра/с за последние четыре секунды, затем истёк
+таймер в 210 секунд (`loader_return_after expired`). В журнале нет паники.
+Этот запуск с `systrace=1` подтвердил работу процессов, но ещё не показал
+рабочий стол.
+
+В `172300-run.log` с `systrace=0` ранняя загрузка завершилась через
+5,5 секунды. В выводе `/bin/ps -A` видны Apple `launchd.darwin` (PID 1),
+SpringBoard (31), `backboardd` (36), `lsd` (53) и PosterBoard (105).
+В двух последовательных списках время CPU у `lsd` выросло с 1,89 до 45,33 с.
+При выводе с частотой около 31 кадра/с время обработки кадра в драйвере
+составляло примерно 30,6 мс. Снимки экрана на 38-й, 150-й и 283-й
+секундах побайтно совпали, на всех оставался логотип. Тест завершён
+через `bench stop` без паники.
+
+В `173045-run.log` на одном ядре с `fb_threads=1 fb_filter=0 fb_hz=30`
+все 35 проверок снова прошли. В двух замерах `ps` время CPU у `lsd` выросло
+с 1,90 до 47,18 с. На обоих снимках остался логотип. Тест остановлен
+командой `bench stop` без паники.
+
+В `173539-run.log` на `pong_8` XNU подтвердил работу восьми процессоров
+(`RRRRRRRR`). Все 35 проверок прошли, ранняя загрузка Apple завершилась,
+запустились SpringBoard (PID 32) и `backboardd` (36). Максимум TSENS
+составил 56,5 °C. Драйвер снижал частоты. Через 300 секунд сработал
+`loader_return_after`, паники не было.
+
+Логотип Apple периодически пропадал и появлялся. В журнале видны разные
+PID SpringBoard (в том числе 32 и 651), повторные вызовы `exec` и сообщения
+`Client SpringBoard terminated`. К концу прогона перезапуски происходили
+примерно каждые шесть секунд. У `backboardd` сохранился PID 36. Период
+мигания на глаз и интервал перезапусков не совпадают.
+
+Примерно на 50-й секунде, до первого сообщения о завершении SpringBoard,
+CoreData сообщил `database or disk is full` при записи в `/var`. Счётчик
+ошибок `ramfs: page allocation failed` достиг 32 768 (`spare 0`,
+`pages 11430/253920`). Лимит страниц самого тома ещё далеко.
+Это запись во временную файловую систему в RAM. Лимит USB в 4 ГБ
+относится к передаче System. Причинная связь с перезапусками SpringBoard
+требует отдельной проверки.
+
+В `174327-run.log` с `cpus=7 bootcpu=1` XNU подтвердил семь процессоров
+(`RRRRRRR`, CPU1–7), все 35 проверок прошли. Максимум TSENS составил
+56,5 °C. Примерно на 95-й секунде снимок USB 1080 × 2412 показал
+экран блокировки с датой, часами, надписью `Swipe up to open` и окном
+`Arcturus Shader Cache`. GPU оставался выключен. Goodix зарегистрировал
+касание в области Hide и начало свайпа вверх от нижней кромки.
+
+Примерно на 82-й секунде CoreData уже сообщал `database or disk is full`.
+Счётчик ошибок выделения страниц `ramfs` достиг 4096 при занятых
+14 431 из 253 920 страниц. На 112-й секунде завершился SpringBoard
+с PID 32. В журнале нет однозначной причины его завершения. Пользователь
+видел вращающийся индикатор до конца теста. Рабочий стол не появился.
+
+После перезапуска у SpringBoard с PID 402 десять последовательных замеров
+первого потока за 72 секунды совпали. После вычитания сдвига `0x93e8000`
+и сверки с dyld cache 24B119 видна цепочка вызовов от
+`CSCoverSheetViewController viewDidLoad` через `CHSWidgetDescriptorProvider`
+к `CHSChronoServicesConnection cachedExtensionsWithOptions:`. Поток ждал
+очередь в `__dispatch_sync_f_slow`. Этот стек описывает ожидание после
+перезапуска. Он не объясняет завершение PID 32.
+
+Через 200 секунд сработал `loader_return_after`. Оба многоядерных запуска
+завершились возвратом в загрузчик без паники XNU. Телефон возвращён в
+штатный bootloader через `fastboot -s xnuloader reboot bootloader`.
+Записи на разделы телефона не выполнялись.
+
 ## Граница проверки
 
 Перед запуском XNU на настоящем телефоне стоит учесть [задачи по UEFI и памяти](pong/README.md#перед-первым-запуском). Для временной загрузки подготовлен только `build/pong-usb.img` без ядра XNU. Не публикуйте DTB, файлы прошивки, IPSW и сгенерированную идентификацию устройства.
