@@ -417,7 +417,9 @@ def main():
     require('bootcpu' not in profile and 'cpumask' not in profile, 'pong_8 needs all CPUs including CPU0')
 
     auto = defconfig.arguments(str(HERE / 'configs/pong_auto_defconfig'))
-    for argument in 'cpus=1 bootcpu=1 adsp=1 slpi=1 sensors=1 fb_scan=1 backlight=2 bl_level=480 bl_auto=1'.split():
+    expected_auto = ('cpus=1 bootcpu=1 adsp=1 slpi=1 sensors=1 fb_scan=1 backlight=2 '
+                     'bl_level=480 bl_auto=1 bl_auto_offset=150')
+    for argument in expected_auto.split():
         require(auto.get(defconfig.key(argument)) == argument, f'pong_auto needs {argument}')
     require('auto_live' not in auto, 'keep the brightness test optional')
 

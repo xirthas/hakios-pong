@@ -9,3 +9,5 @@ fb_scan=1
 backlight=2
 bl_level=480
 bl_auto=1
+# Add 15 slider percentage points, keeping the panel below HBM.
+bl_auto_offset=150
