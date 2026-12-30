@@ -173,7 +173,8 @@ BENCH_BOARD=pong BENCH_DEFCONFIG=phone_first BENCH_CMDLINE=rd=md0 \
 На A065 с ядром `5dd93456` проверены запуск GMU и командного процессора
 Gen7.4.0 и запись в память XNU. С ядром `cd19236a` GPU также рисует три
 полосы и переносит кадр в экранный буфер. С ядром `56a19c3c` проверены
-вершинный и фрагментный шейдеры. Это однократные тесты при загрузке.
+вершинный и фрагментный шейдеры. С ядром `d4dd2f00` проверена выборка
+из текстуры BGRA8. Это однократные тесты при загрузке.
 SpringBoard по-прежнему использует программный рендеринг. Прерывания,
 восстановление после зависания и динамическая смена частоты GPU в эти
 тесты не входят.
@@ -205,7 +206,8 @@ python3 hakios-pong/ramdisk.py --gpu-test
 export BENCH_RAMDISK="$PWD/hakios-pong/build/gen7.img"
 ```
 
-Получается APFS размером 4 МиБ с тестовой оболочкой и файлами в `/fw`.
+Получается APFS размером 4 МиБ с тестовой оболочкой, текстурой
+`/gpu/texture.bgra` и четырьмя файлами в `/fw`.
 На проверенном устройстве их размеры в порядке команд выше составили
 57 272, 75 924, 4 044 и 2 236 байт.
 
@@ -222,7 +224,7 @@ fastboot boot hakios-pong/build/pong-usb.img
 fastboot -s xnuloader getvar board
 BENCH_BOARD=pong BENCH_DEFCONFIG=phone_first BENCH_HOME=fastboot \
   BENCH_SECS=52 BENCH_FOLLOW=1 BENCH_FOLLOW_KEEP=1 \
-  BENCH_CMDLINE="rd=md0 cpus=1 bootcpu=1 adreno7=7" hakios-xnu-kernel/bench run
+  BENCH_CMDLINE="rd=md0 cpus=1 bootcpu=1 adreno7=8" hakios-xnu-kernel/bench run
 fastboot -s xnuloader reboot bootloader
 fastboot getvar product
 fastboot getvar is-userspace
@@ -243,6 +245,52 @@ fastboot getvar is-userspace
 | `adreno7=5` | Три заливки CP_BLIT в отдельном буфере, проверка всех пикселей и границ |
 | `adreno7=6` | Копирование проверенного кадра командой CP_MEMCPY в экранный буфер и сверка результата |
 | `adreno7=7` | Отрисовка цветного треугольника, проверка геометрии, интерполяции и вывода на экран |
+| `adreno7=8` | Два треугольника с общей текстурой, проверка выборки и вывода прямоугольника |
+
+### Текстурированный прямоугольник
+
+Для `adreno7=8` пересоберите старый образ командой
+`python3 hakios-pong/ramdisk.py --gpu-test`. Сборщик создаёт пиксельный
+пейзаж с солнцем справа, горами, водой и деревьями. На телефоне он виден
+по центру чёрного экрана. Пока идёт тест, во втором терминале можно
+снять и проверить кадр. Для проверки PNG нужен Pillow.
+
+```sh
+BENCH_BOARD=pong hakios-xnu-kernel/bench screenshot /tmp/pong-texture.png
+python3 hakios-pong/gpu_texture.py /tmp/pong-texture.png
+```
+
+Файл содержит 96 × 64 пикселя BGRA8 сверху вниз без заголовка,
+24 576 байт. Драйвер отклоняет отсутствующий, одноцветный или неверный
+по размеру образец. При загрузке он копирует строки длиной 384 байта
+в отдельный буфер с шагом 512 байт, доступный GPU только для чтения.
+Код шейдеров, четыре вершины и дескрипторы текстуры и сэмплера задаёт
+ядро. В файле хранятся только пиксели.
+
+Команда `CP_DRAW_INDX_OFFSET` рисует полосу из двух треугольников.
+Фрагментный шейдер интерполирует UV и выполняет `textureLod(tex, uv.xy, 0.0)`
+с выборкой ближайшего текселя. Каждый тексель занимает квадрат 7 × 7.
+Драйвер сравнивает результат с исходным файлом до вывода на экран.
+Проверка PNG отдельно сверяет 301 056 пикселей прямоугольника 672 × 448
+и весь чёрный фон с эталоном из `gpu_texture.py`.
+
+На Pong с `phone_first` и `cpus=1 bootcpu=1` оба запуска прошли
+(`234831-run.log` и `235053-run.log`). Снимки совпали побайтно. На панели
+подтверждены ориентация пейзажа и отсутствие шва по диагонали.
+В промежуточном запуске `adreno7=7` (`235009-run.log`) снимок треугольника
+совпал с прежним. После проверок телефон вернулся в штатный bootloader.
+
+```text
+adreno7: texture 96x64 BGRA8 from md0, GPU pitch 512
+adreno7: CP_DRAW_INDX_OFFSET drained 451
+adreno7: verified 672x448 texture, nearest samples and guards
+adreno7: texture verified 2604960 pixels and guards
+adreno7: CP_MEMCPY verified 10419840 scanout bytes
+adreno7: test 8 PASS global fault 0 reset 1 detached 6
+```
+
+Тест охватывает одну текстуру с одним уровнем детализации. Билинейная
+фильтрация и смешивание полупрозрачных слоёв пока не проверялись.
 
 ### Треугольник и шейдеры
 
@@ -255,8 +303,8 @@ fastboot getvar is-userspace
 BENCH_BOARD=pong hakios-xnu-kernel/bench screenshot /tmp/pong-triangle.png
 ```
 
-В `drivers/board/adreno_gen7_triangle.h` ядра лежат две программы
-в машинном коде Adreno. Их получили из GLSL с помощью glslang и
+В `drivers/board/adreno_gen7_draw.h` ядра находятся программы для обоих
+тестов в машинном коде Adreno. Их получили из GLSL с помощью glslang и
 Turnip 25.0.7 для ревизии `0x07030002`. На телефоне компилятор не нужен.
 Для GPU страница с программами и тремя вершинами доступна только для чтения.
 Вершинный шейдер умножает координаты X и Y на 7/8 и передаёт цвет.
