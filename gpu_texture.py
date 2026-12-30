@@ -120,6 +120,21 @@ def _sample(source, x, y):
                  ((1 - fx) * c[i] + fx * d[i]) * fy for i in range(4))
 
 
+def _position(pixel, layer):
+    """Find the foreground by its opaque texel centres, then check the whole frame separately."""
+    anchors = [(i % WIDTH * SCALE + SCALE // 2, i // WIDTH * SCALE + SCALE // 2, p[2::-1])
+               for i, p in enumerate(layer) if p[3] == 255]
+    matches = []
+    for t in range(61):
+        right, up = 4 * t, round(40 * (1 - ((t - 30) / 30)**2))
+        if all(abs(a - b) <= 2 for x, y, rgb in anchors if y >= up and x + right < WIDTH * SCALE
+               for a, b in zip(pixel(x + right, y - up), rgb)):
+            matches.append((right, up))
+    if len(matches) != 1:
+        raise ValueError('cannot identify a unique balloon position')
+    return matches[0]
+
+
 def verify(path, mode='nearest'):
     # Pillow reads the screenshot. The reference uses floating-point weights
     # and keeps the foreground unrounded until after source-over.
@@ -135,18 +150,23 @@ def verify(path, mode='nearest'):
     if not bounds or bounds[0] < left or bounds[1] < top or bounds[2] > left + w or bounds[3] > top + h:
         raise ValueError('empty frame or non-black border')
     base = list(struct.iter_unpack('4B', texture()))
-    layer = list(struct.iter_unpack('4B', overlay())) if mode == 'blend' else None
+    layer = list(struct.iter_unpack('4B', overlay())) if mode in ('blend', 'animation') else None
+    right = up = 0
+    if mode == 'animation':
+        right, up = _position(lambda x, y: frame.getpixel((left + x, top + y)), layer)
+        print(f'foreground moved {right} pixels right and {up} up')
     limit = 0 if mode == 'nearest' else 2
     xs = list(_axis(WIDTH))
+    ys = list(_axis(HEIGHT))
     peak = over_one = 0
-    for v, y in enumerate(_axis(HEIGHT)):
+    for v, y in enumerate(ys):
         for u, x in enumerate(xs):
             if mode == 'nearest':
                 bg = base[(v // SCALE) * WIDTH + u // SCALE]
             else:
                 bg = _sample(base, x, y)
-            if layer:
-                fg = _sample(layer, x, y)
+            if layer and u >= right and v + up < h:
+                fg = _sample(layer, xs[u - right], ys[v + up])
                 bg = tuple(fg[i] + round(bg[i]) * (1 - fg[3] / 255) for i in range(3))
             expected = tuple(round(bg[i]) for i in (2, 1, 0))
             actual = frame.getpixel((left + u, top + v))
@@ -161,8 +181,8 @@ def verify(path, mode='nearest'):
 
 if __name__ == '__main__':
     import argparse
-    parser = argparse.ArgumentParser(description='Verify a bench screenshot from adreno7=8, 9 or 10')
-    parser.add_argument('--mode', choices=('nearest', 'linear', 'blend'), default='nearest')
+    parser = argparse.ArgumentParser(description='Verify a bench screenshot from adreno7=8 through 11')
+    parser.add_argument('--mode', choices=('nearest', 'linear', 'blend', 'animation'), default='nearest')
     parser.add_argument('screenshot')
     args = parser.parse_args()
     verify(args.screenshot, args.mode)

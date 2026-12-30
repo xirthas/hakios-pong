@@ -15,6 +15,18 @@ import gpu_texture
 import ramdisk
 
 
+class TestMotion(unittest.TestCase):
+    def test_balloon_position(self):
+        layer = list(struct.iter_unpack('4B', gpu_texture.overlay()))
+        for right, up in ((0, 0), (124, 40), (208, 18), (240, 0)):
+            centres = {(i % 96 * 7 + 3 + right, i // 96 * 7 + 3 - up): p[2::-1]
+                       for i, p in enumerate(layer) if p[3] == 255}
+            actual = gpu_texture._position(lambda x, y: centres.get((x, y), (0, 0, 0)), layer)
+            self.assertEqual(actual, (right, up))
+        with self.assertRaisesRegex(ValueError, 'balloon position'):
+            gpu_texture._position(lambda x, y: (0, 0, 0), layer)
+
+
 class TestRoot(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
