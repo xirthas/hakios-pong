@@ -65,33 +65,104 @@ def texture():
     return bytes(pixels)
 
 
-def verify(path):
-    # Pillow is only needed for the screenshot check, never to build the disk.
+def overlay():
+    """Second draw for adreno7=10. All RGB values are premultiplied by alpha."""
+    pixels = bytearray(WIDTH * HEIGHT * 4)
+
+    def put(x, y, rgb, alpha=255):
+        offset = 4 * (y * WIDTH + x)
+        for channel in range(3):
+            value = (rgb >> (8 * channel)) & 255
+            pixels[offset + channel] = (value * alpha + 127) // 255
+        pixels[offset + 3] = alpha
+
+    # Overlap both the bright sun and dark foothills. The untouched sky
+    # supplies fully transparent samples for checking destination retention.
+    for cx, cy, radius, alpha in [(51, 22, 10, 64), (73, 28, 15, 128), (24, 35, 18, 96)]:
+        for dy in range(-4, 2):
+            for dx in range(-radius, radius + 1):
+                if (dy == 0 or (dy == 1 and abs(dx) <= radius - 4)
+                        or dx * dx + dy * dy <= 16
+                        or (abs(dx) - 5)**2 + dy * dy <= 6):
+                    put(cx + dx, cy + dy, 0xffe6ce, alpha)
+
+    # Balloon with opaque vertical panels, translucent highlights and ropes.
+    for y, radius in enumerate((3, 5, 6, 7, 8, 8, 9, 9, 9, 9, 9, 8, 8, 7, 6, 5, 4, 3, 2), 7):
+        for dx in range(-radius, radius + 1):
+            t = abs(dx) * 10 // radius
+            rgb = 0xffedb5 if 3 <= t < 7 else (0x0b7795 if dx < 0 else 0x20cfc4)
+            if y >= 23:
+                rgb = 0x114165
+            put(27 + dx, y, rgb, 192 if t == 10 and y < 23 else 255)
+    for y in range(26, 29):
+        for x in (25, 29):
+            put(x, y, 0x261d51, 192)
+    for y in range(29, 32):
+        for x in range(25, 30):
+            put(x, y, 0xf3a34e if y == 29 else 0x53224a)
+    return bytes(pixels)
+
+
+def _axis(length):
+    # Map output pixel centres back to normalised texture coordinates.
+    for i in range(length * SCALE):
+        pos = max(0.0, min((i + 0.5) / SCALE - 0.5, length - 1))
+        lo = int(pos)
+        yield lo, min(lo + 1, length - 1), pos - lo
+
+
+def _sample(source, x, y):
+    x0, x1, fx = x
+    y0, y1, fy = y
+    a, b = source[y0 * WIDTH + x0], source[y0 * WIDTH + x1]
+    c, d = source[y1 * WIDTH + x0], source[y1 * WIDTH + x1]
+    return tuple(((1 - fx) * a[i] + fx * b[i]) * (1 - fy) +
+                 ((1 - fx) * c[i] + fx * d[i]) * fy for i in range(4))
+
+
+def verify(path, mode='nearest'):
+    # Pillow reads the screenshot. The reference uses floating-point weights
+    # and keeps the foreground unrounded until after source-over.
     from PIL import Image
     with Image.open(path) as image:
         frame = image.convert('RGB')
     width, height = frame.size
     if min(width, height) < 768:
         raise ValueError('frame is too small for the render target')
-    left = (width - WIDTH * SCALE) // 2
-    top = (height - HEIGHT * SCALE) // 2
-    source = texture()
-    for y in range(height):
-        v = (y - top) // SCALE
-        for x in range(width):
-            u = (x - left) // SCALE
-            expected = (0, 0, 0)
-            if 0 <= u < WIDTH and 0 <= v < HEIGHT:
-                offset = 4 * (v * WIDTH + u)
-                expected = tuple(source[offset:offset + 3][::-1])
-            actual = frame.getpixel((x, y))
-            if actual != expected:
-                raise ValueError(f'pixel {x},{y}: expected {expected}, got {actual}')
-    print(f'{width}x{height}: verified {WIDTH * HEIGHT * SCALE**2} textured pixels and black border')
+    w, h = WIDTH * SCALE, HEIGHT * SCALE
+    left, top = (width - w) // 2, (height - h) // 2
+    bounds = frame.getbbox()
+    if not bounds or bounds[0] < left or bounds[1] < top or bounds[2] > left + w or bounds[3] > top + h:
+        raise ValueError('empty frame or non-black border')
+    base = list(struct.iter_unpack('4B', texture()))
+    layer = list(struct.iter_unpack('4B', overlay())) if mode == 'blend' else None
+    limit = 0 if mode == 'nearest' else 2
+    xs = list(_axis(WIDTH))
+    peak = over_one = 0
+    for v, y in enumerate(_axis(HEIGHT)):
+        for u, x in enumerate(xs):
+            if mode == 'nearest':
+                bg = base[(v // SCALE) * WIDTH + u // SCALE]
+            else:
+                bg = _sample(base, x, y)
+            if layer:
+                fg = _sample(layer, x, y)
+                bg = tuple(fg[i] + round(bg[i]) * (1 - fg[3] / 255) for i in range(3))
+            expected = tuple(round(bg[i]) for i in (2, 1, 0))
+            actual = frame.getpixel((left + u, top + v))
+            error = max(abs(a - b) for a, b in zip(expected, actual))
+            peak = max(peak, error)
+            over_one += error > 1
+            if error > limit:
+                raise ValueError(f'pixel {left + u},{top + v}: expected {expected}, got {actual}')
+    print(f'{width}x{height}: verified {w * h} {mode} pixels and black border, '
+          f'max RGB error {peak}, {over_one} pixels over 1')
 
 
 if __name__ == '__main__':
     import argparse
-    parser = argparse.ArgumentParser(description='Verify a bench screenshot from adreno7=8')
+    parser = argparse.ArgumentParser(description='Verify a bench screenshot from adreno7=8, 9 or 10')
+    parser.add_argument('--mode', choices=('nearest', 'linear', 'blend'), default='nearest')
     parser.add_argument('screenshot')
-    verify(parser.parse_args().screenshot)
+    args = parser.parse_args()
+    verify(args.screenshot, args.mode)

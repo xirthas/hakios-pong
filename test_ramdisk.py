@@ -216,6 +216,11 @@ class TestRoot(unittest.TestCase):
         self.assertEqual(pixels[3::4], b'\xff' * (96 * 64))
         # The sun is on the right, with a different colour at its mirror.
         self.assertNotEqual(pixels[4 * (26 * 96 + 63):][:4], pixels[4 * (26 * 96 + 32):][:4])
+        layer = contents['/gpu/overlay.bgra'][1]
+        self.assertEqual(len(layer), len(pixels))
+        self.assertEqual(layer, gpu_texture.overlay())
+        self.assertEqual(set(layer[3::4]), {0, 64, 96, 128, 192, 255})
+        self.assertTrue(all(max(b, g, r) <= a for b, g, r, a in struct.iter_unpack('4B', layer)))
         (self.fw / 'a730_zap.b01').unlink()
         with self.assertRaises(ValueError):
             ramdisk.build(ramdisk.GEN7_FILES, self.image, gpu_test=True)

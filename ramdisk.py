@@ -192,7 +192,7 @@ def build(names, output=None, *, cpu_test=False, display_test=False, haptic_test
         raise ValueError('haptic test requires --fw haptic_ram.bin')
     if output is None:
         output = OUTPUT.with_name(test + '.img') if test else OUTPUT
-    pixels = gpu_texture.texture() if gpu_test else None
+    textures = {'texture.bgra': gpu_texture.texture(), 'overlay.bgra': gpu_texture.overlay()} if gpu_test else {}
     files = dict(firmware_files(names))
     if sensor_data and any(p.parts[0] == 'sensors' for p in files):
         raise ValueError('cannot mix a sensor snapshot with --fw sensors/...')
@@ -212,13 +212,14 @@ def build(names, output=None, *, cpu_test=False, display_test=False, haptic_test
         image = Path(tmp) / 'root.img'
         builder = test_builder(Path(tmp), test + '.c') if test else TOOLS / 'qemu-root.sh'
         subprocess.run([builder, image], check=True)
-        if files or pixels:
+        if files or textures:
             root = Path(tmp) / 'root'
             root.mkdir()
             unpack_base(image, root)
-            if pixels:
+            if textures:
                 (root / 'gpu').mkdir()
-                (root / 'gpu/texture.bgra').write_bytes(pixels)
+                for name, pixels in textures.items():
+                    (root / 'gpu' / name).write_bytes(pixels)
             for path, src in files.items():
                 dest = root / 'fw' / path
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -232,10 +233,10 @@ def build(names, output=None, *, cpu_test=False, display_test=False, haptic_test
             init = volume.lookup('/sbin/launchd')
             if not init or not volume.inode(init[0]).mode & 0o111:
                 raise ValueError('missing executable /sbin/launchd')
-            if pixels:
-                entry = volume.lookup('/gpu/texture.bgra')
+            for name, pixels in textures.items():
+                entry = volume.lookup('/gpu/' + name)
                 if not entry or volume.inode(entry[0]).contents() != pixels:
-                    raise ValueError('GPU texture mismatch')
+                    raise ValueError(f'GPU texture mismatch: {name}')
             for path, src in files.items():
                 entry = volume.lookup(f'/fw/{path}')
                 if not entry or volume.inode(entry[0]).contents() != src.read_bytes():
@@ -252,7 +253,7 @@ if __name__ == '__main__':
     parser.add_argument('--sensor-data', type=Path, help='include registry.tar and identity/ with --dsp-test both')
     tests = parser.add_mutually_exclusive_group()
     tests.add_argument('--gpu-test', action='store_true',
-                       help='build gen7.img with the stock A730 GMU, SQE, split ZAP and test texture')
+                       help='build gen7.img with the stock A730 GMU, SQE, split ZAP and test textures')
     tests.add_argument('--dsp-test', choices=('adsp', 'both'),
                        help='include the ADSP or both DSP images and sample the battery source')
     tests.add_argument('--battery-test', action='store_true',
