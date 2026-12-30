@@ -168,6 +168,115 @@ BENCH_BOARD=pong BENCH_DEFCONFIG=phone_first BENCH_CMDLINE=rd=md0 \
 
 Ядро смонтировало `md0`, выполнило тестовый `/sbin/launchd` с PID 1 и вывело приглашение оболочки. По истечении 60 секунд загрузчик сообщил `result: returned 18452 0`. Паники не было. Ранний поиск `interrupt-controller` и `cpu-debug-interface` сообщил об отсутствии узлов, затем инициализировался GICv3 с таймером PPI 27. Создание swap-файла не удалось. В логе есть три сообщения `hakios: user exception` перед приглашением оболочки. Обработчик в `osfmk/arm64/sleh.c` выводит их до завершения обработки исключений. Эти сообщения не помешали запуску PID 1.
 
+## Adreno 730v3
+
+На A065 проверен однократный запуск GMU и командного процессора Gen7.4.0
+с ядром `5dd93456`. Работает запись из кольцевого буфера команд в память,
+выделенную XNU. Для SpringBoard остаётся программный рендеринг.
+Шейдеры, отрисовка, прерывания, восстановление после зависания и
+динамическая смена частоты GPU в этот тест не входят.
+
+### Подготовка
+
+В Android с root скопируйте только четыре файла своего телефона. Команды
+выполняются из родительского каталога репозиториев. Для сверки нужен
+[снимок DT](#сверка-с-android). Не добавляйте прошивки и журналы в Git.
+
+```sh
+(
+  set -e
+  umask 077
+  fw=hakios-xnu-kernel/firmware/pong/fw
+  mkdir -p "$fw"
+  for f in gmu_gen70000.bin a730_sqe.fw a730_zap.mdt a730_zap.b01; do
+    adb exec-out su -c "cat /vendor/firmware/$f" > "$fw/$f.tmp"
+    test -s "$fw/$f.tmp"
+    mv "$fw/$f.tmp" "$fw/$f"
+  done
+)
+export HAKIOS_DEVICES="$PWD/hakios-pong"
+export DARWIN_SDK="$PWD/local/sdks/iPhoneOS16.5.sdk"
+python3 hakios-pong/check.py --dtb local/pong.dtb
+make -C hakios-xnu-kernel kernel-check
+export BENCH_KERNEL="$PWD/xnu-12377-hakios/BUILD/obj/mach.development.bcm2837"
+python3 hakios-pong/ramdisk.py --gpu-test
+export BENCH_RAMDISK="$PWD/hakios-pong/build/gen7.img"
+```
+
+Получается APFS размером 4 МиБ с тестовой оболочкой и файлами в `/fw`.
+На проверенном устройстве их размеры в порядке команд выше составили
+57 272, 75 924, 4 044 и 2 236 байт.
+
+### Запуск из RAM
+
+Начните с нового сеанса загрузчика. Если телефон уже в штатном
+bootloader, пропустите `adb reboot bootloader`. Нужен собранный
+[USB-образ](uefi/README.md). После `fastboot boot` дождитесь ответа
+`board: pong`. Системный диск Darwin для этой проверки не нужен.
+
+```sh
+adb reboot bootloader
+fastboot boot hakios-pong/build/pong-usb.img
+fastboot -s xnuloader getvar board
+BENCH_BOARD=pong BENCH_DEFCONFIG=phone_first BENCH_HOME=fastboot \
+  BENCH_SECS=15 BENCH_FOLLOW=1 BENCH_FOLLOW_KEEP=1 \
+  BENCH_CMDLINE="rd=md0 cpus=1 bootcpu=1 adreno7=4" hakios-xnu-kernel/bench run
+fastboot -s xnuloader reboot bootloader
+fastboot getvar product
+fastboot getvar is-userspace
+```
+
+`bootcpu=1` оставляет CPU0 загрузчику для чтения журнала. После штатного
+возврата из XNU последняя пара запросов должна дать `taro` и `no`.
+Для каждого следующего теста заново выполните `fastboot boot`.
+Диагностика отключена во всех обычных профилях. `gpu=0 metal=0`
+оставляет выключенными постоянный драйвер и графический стек.
+
+| Параметр | Последняя проверка |
+| --- | --- |
+| `adreno7=1` | Питание CX, тактирование, исходное состояние GMU и SMMU |
+| `adreno7=2` | Загрузка GMU, выход из сброса и запуск HFI |
+| `adreno7=3` | Ответы HFI, запрос 220 МГц и включение GX |
+| `adreno7=4` | SQE, CP_ME_INIT, ZAP через PAS 13 и две записи CP_MEM_WRITE |
+
+### Результаты на телефоне
+
+В `230812-run.log` без привязки LPAC очередь остановилась на 0 из 10 слов
+`CP_ME_INIT`, хотя глобальный статус ошибок SMMU был нулевым.
+В контексте 0 теперь работают обе пары потоков GPU `0/0x400` и LPAC
+`1/0x401`. У GMU собственный контекст 1 с потоками `5/0x405`.
+Защищённые потоки в тесте не используются. Для ZAP нужна отдельная
+область `gpu_microcode_mem` размером 8 КиБ с адреса `0x8b91a000`.
+Она входит в резерв PIL загрузчика. Проверка PAS обязательна.
+
+Три запуска с одним ядром XNU прошли без паники. В локальных журналах
+`230904-run.log`, `231129-run.log` и `071111-run.log` обе записи совпали.
+Последний запуск использовал `--gpu-test`. Из него взяты строки ниже.
+
+```text
+adreno7: GMU PASS fw 0x100 hfi 0x1
+adreno7: PAS13 ZAP authenticated
+adreno7: CP_MEM_WRITE iova 0x10000004 before 0 expected 0x7ace5510 read 0x7ace5510 guards 0x11223344/0x55667788
+adreno7: CP_MEM_WRITE iova 0x10000004 before 0x7ace5510 expected 0x8531aaef read 0x8531aaef guards 0x11223344/0x55667788
+adreno7: test 4 PASS global fault 0 reset 1 detached 6
+```
+
+CPU читает результат через некэшируемое отображение и проверяет два
+соседних слова. Адрес `0x10000004` существует в адресном пространстве GPU.
+В двух последних запусках дополнительно проверены возврат GMU в сброс
+и перевод шести потоков DMA в режим отказа. Тест оставляет страницы
+закреплёнными до перезагрузки. Для общих линий MX и CX запрошены верхние
+уровни из базы RPMh, чтобы не снижать ранее выставленные значения.
+Полного отключения питания и восстановления голосов пока нет.
+GMU подтвердил запрос 220 МГц, фактическая частота отдельно не измерялась.
+
+Сверка проводилась с `kernel_sm8475` на `1f3234f72`
+(`gpucc-waipio.c`, `adreno-gpulist.h`, `adreno_gen7*.c`, `gen7_reg.h`),
+живым деревом Android и [UniXNU-pong, ревизия 93c2abb](https://github.com/Chengdong-Yu/UniXNU-pong/tree/93c2abb/drivers/PongAdreno).
+В Android `qcom,tcs-config` начинается с типа 2, что по
+`qcom,rpmh-rsc.h` означает активные слоты. Драйвер использует
+существующий общий вызов RPMh для первого активного слота.
+
 ## Darwin 27.2 и SpringBoard
 
 ### Почему падал PID 1
