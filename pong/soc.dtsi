@@ -48,6 +48,27 @@
 		dispcc-mdss-gdscr = <0x9000>;
 	};
 
+	// KGSL gen7-4-0, GMU and GPUCC from the live Android DT.
+	// Lowest OPP (level 12) and DDR vote 2 only. The ZAP carveout
+	// is gpu_microcode_mem inside the loader's PIL reservation.
+	gen7 {
+		gpu = <0x03d00000>;
+		gmu = <0x03d68000>;
+		gpucc = <0x03d90000>;
+		cx-misc = <0x03d9e000>;
+		rscc = <0x03d50000>;
+		smmu = <0x03da0000>;
+		pdc = <0x0b290000>;
+		chip-id = <0x07030002>;
+		actlr = <0x32b>;
+		zap-base = <0x8b91a000>;
+		zap-size = <0x2000>;
+		min-khz = <220000>;
+		gfx-level = <48>;
+		cx-level = <64>;
+		bus-kbps = <1761718>;
+	};
+
 	display {
 		// dsi-ctrl-0, reg-names dsi_ctrl and mdp_intf_base.
 		dsi0 = <0xae94000>;

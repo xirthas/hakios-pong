@@ -214,6 +214,42 @@ def check_dsps(root, board, regs, soc):
             'expected the first SLPI FastRPC session and its DMA pool')
 
 
+def check_gen7(root, regs, g):
+    # The GMU unit address differs from its first reg on Cape.
+    gpu = root.find('/soc/qcom,kgsl-3d0@3d00000')
+    gmu = root.find('/soc/qcom,gmu@3d69000')
+    cc = root.find('/soc/clock-controller@3d90000')
+    smmu = root.find('/soc/kgsl-smmu@3da0000')
+    require(gpu and 'qcom,adreno-gpu-gen7-4-0' in gpu.compatible() and
+            gpu.cell('qcom,chipid') == g['chip_id'] and gmu and 'qcom,gen7-gmu' in gmu.compatible() and
+            cc and 'qcom,cape-gpucc' in cc.compatible() and cc.regs(1, 1)[0] == (g['gpucc'], 0xa000),
+            'unexpected Adreno revision or clock controller')
+    for node, regions in ((gpu, {0: ('gpu', 0x40000), 2: ('rscc', 0x10000), 4: ('cx_misc', 0x1000)}),
+                          (gmu, {0: ('gmu', 0x37000), 1: ('pdc', 0x10000)})):
+        windows = node.regs(1, 1)
+        for i, (key, size) in regions.items():
+            require(i < len(windows) and windows[i] == (g[key], size), f'Gen7 {key} window differs')
+    require(smmu and smmu.regs(1, 1)[0] == (g['smmu'], 0x40000) and
+            smmu.cells('qcom,actlr') == [0, 0x7ff, g['actlr']] and
+            'qcom,use-3-lvl-tables' in smmu.props, 'unexpected GPU SMMU')
+    iommu = root.find('/soc/qcom,kgsl-iommu@3da0000')
+    require(iommu and smmu.cell('phandle'), 'missing KGSL IOMMU')
+    for node, sid in ((gmu, 5), (iommu.child('gfx3d_user'), 0), (iommu.child('gfx3d_lpac'), 1)):
+        require(node and node.cells('iommus') == [smmu.cell('phandle'), sid, 0x400],
+                f'Gen7 SID {sid} differs')
+    path = f"/reserved-memory/gpu_microcode_region@{g['zap_base']:x}"
+    zap, region = gpu.child('zap-shader'), root.find(path)
+    require(zap and region and 'no-map' in region.props and region.cell('phandle') and
+            zap.cells('memory-region') == [region.cell('phandle')] and
+            regs.get(path) == [(g['zap_base'], g['zap_size'])], 'unexpected GPU ZAP reservation')
+    opp = gpu.find('qcom,gpu-pwrlevels/qcom,gpu-pwrlevel@12')
+    bus = gpu.cells('qcom,bus-table-ddr')
+    require(opp and opp.cell('qcom,gpu-freq') == g['min_khz'] * 1000 and
+            opp.cell('qcom,level') == g['gfx_level'] and opp.cell('qcom,cx-level') == g['cx_level'] and
+            opp.cell('qcom,bus-freq') == 2 and len(bus) > 2 and bus[2] == g['bus_kbps'],
+            'unexpected GPU test operating point')
+
+
 def check_fdt(path, board, soc):
     from Library import OcDeviceTreeLib, OcProfileLib
 
@@ -226,6 +262,7 @@ def check_fdt(path, board, soc):
                            for arg in chosen.string('bootargs').split()), 'unexpected active panel')
     check_payload(dtb, regs, chosen)
     check_dsps(root, board, regs, soc)
+    check_gen7(root, regs, soc['gen7'])
     splash = OcProfileLib.splash(root, regs)
     require(splash and splash[0] == board['loader']['fb_base'] and splash[1] >= STRIDE * HEIGHT * 4,
             'the framebuffer does not fit splash_region at the expected address')
@@ -323,7 +360,7 @@ def check_fdt(path, board, soc):
             db.regs(2, 2) == [(rpmh['cmd_db'], rpmh['cmd_db_size'])], 'RPMh command database differs')
     check_haptic(root, board['haptic'])
     check_touch(root, board['touch'])
-    print('FDT: panel, framebuffer, GIC, CPU, EPSS, RPMh, SPMI, keys, RTC, TSENS, DISPCC, DCS brightness, 60/90/120 Hz, Awinic, PM8350C torch, Goodix, ADSP, SLPI and FastRPC OK', flush=True)
+    print('FDT: panel, framebuffer, GIC, CPU, EPSS, RPMh, SPMI, keys, RTC, TSENS, DISPCC, DCS brightness, 60/90/120 Hz, Awinic, PM8350C torch, Goodix, ADSP, SLPI, FastRPC and Gen7 GPU OK', flush=True)
 
 
 def build_loader(kernel, *, large_memory=False):
@@ -505,6 +542,12 @@ def main():
     socs, devices = boards.load()
     board = devices['pong']
     require(board['soc'] == 'sm8475', 'expected SM8475')
+    gen7 = socs['pong'].get('gen7', {})
+    require(gen7.get('chip_id') == 0x07030002 and gen7.get('min_khz') == 220000 and
+            gen7.get('zap_base') == 0x8b91a000 and gen7.get('zap_size') == 0x2000 and
+            'gpu-a660' not in board['features'] and
+            not any(arg.startswith('adreno7=') for arg in board['boot']['bootargs']) and
+            'adreno7' not in darwin, 'expected opt-in A730v3 test and private ZAP reservation')
     require({'cpufreq-epss', 'ddr-rpmh', 'display-scan'} <= set(board['features']), 'expected EPSS, DDR and display scan')
     require('touch-goodix' in board['features'] and board['touch'].get('io_shared') and
             board['touch'].get('analog_millivolts') == 2700, 'expected fixed Goodix and shared display rail')
