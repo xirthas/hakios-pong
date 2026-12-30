@@ -200,6 +200,19 @@ class TestRoot(unittest.TestCase):
         self.assertNotIn(b'/dev/hakios-torch', probe['/sbin/launchd'][1])
         self.assertFalse((self.root / 'test.img').exists())
 
+    def test_gpu_firmware_set(self):
+        names = ('gmu_gen70000.bin', 'a730_sqe.fw', 'a730_zap.mdt', 'a730_zap.b01')
+        for name in (*names, 'a730_zap.elf', 'a730_zap.mbn'):
+            (self.fw / name).write_bytes(name.encode())
+        ramdisk.build(ramdisk.GEN7_FILES, self.image)
+        contents = self.contents()
+        self.assertEqual({key for key in contents if key.startswith('/fw/')},
+                         {'/fw/' + name for name in names})
+        (self.fw / 'a730_zap.b01').unlink()
+        with self.assertRaises(ValueError):
+            ramdisk.build(ramdisk.GEN7_FILES, self.image)
+        self.assertEqual(contents, self.contents())
+
     def test_bad_input_preserves_last_image(self):
         self.image.write_bytes(b'previous image')
         (self.fw / 'link').symlink_to(self.image)

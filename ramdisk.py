@@ -18,6 +18,9 @@ KERNEL = PORT.parent / 'hakios-xnu-kernel'
 TOOLS = KERNEL / 'tools'
 FW = KERNEL / 'firmware/pong/fw'
 OUTPUT = PORT / 'build/test-root.img'
+# Only the four files consumed by the cold-start probe. Leave the other
+# ZAP formats and all unrelated firmware on the host.
+GEN7_FILES = ('gmu_gen70000.bin', 'a730_sqe.fw', 'a730_zap.mdt', 'a730_zap.b01')
 sys.path.insert(0, str(TOOLS / 'apfs'))
 import apfs
 
@@ -238,6 +241,8 @@ if __name__ == '__main__':
                         help=f'include one file relative to {FW}, repeatable')
     parser.add_argument('--sensor-data', type=Path, help='include registry.tar and identity/ with --dsp-test both')
     tests = parser.add_mutually_exclusive_group()
+    tests.add_argument('--gpu-test', action='store_true',
+                       help='build gen7.img with the stock A730 GMU, SQE and split ZAP files')
     tests.add_argument('--dsp-test', choices=('adsp', 'both'),
                        help='include the ADSP or both DSP images and sample the battery source')
     tests.add_argument('--battery-test', action='store_true',
@@ -255,6 +260,11 @@ if __name__ == '__main__':
         output = None
         if args.sensor_data and args.dsp_test != 'both':
             parser.error('--sensor-data requires --dsp-test both')
+        if args.gpu_test:
+            if args.fw:
+                parser.error('--gpu-test uses only the A730 firmware set, omit --fw')
+            args.fw = GEN7_FILES
+            output = OUTPUT.with_name('gen7.img')
         if args.dsp_test:
             args.fw.extend(dsp_files('adsp'))
             if args.dsp_test == 'both':
