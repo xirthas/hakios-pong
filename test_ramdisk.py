@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import check
+import gpu_texture
 import ramdisk
 
 
@@ -40,6 +41,7 @@ class TestRoot(unittest.TestCase):
         self.assertTrue(base['/sbin/launchd'][0] & 0o111)
         check.check_static_init(base['/sbin/launchd'][1], 'test init')
         self.assertNotIn('/fw', base)
+        self.assertNotIn('/gpu', base)
         (self.fw / 'a').write_bytes(b'one')
         (self.fw / 'sensors').mkdir()
         (self.fw / 'sensors/manifest').write_bytes(b'two')
@@ -204,13 +206,19 @@ class TestRoot(unittest.TestCase):
         names = ('gmu_gen70000.bin', 'a730_sqe.fw', 'a730_zap.mdt', 'a730_zap.b01')
         for name in (*names, 'a730_zap.elf', 'a730_zap.mbn'):
             (self.fw / name).write_bytes(name.encode())
-        ramdisk.build(ramdisk.GEN7_FILES, self.image)
+        ramdisk.build(ramdisk.GEN7_FILES, self.image, gpu_test=True)
         contents = self.contents()
         self.assertEqual({key for key in contents if key.startswith('/fw/')},
                          {'/fw/' + name for name in names})
+        pixels = contents['/gpu/texture.bgra'][1]
+        self.assertEqual(len(pixels), 96 * 64 * 4)
+        self.assertEqual(pixels, gpu_texture.texture())
+        self.assertEqual(pixels[3::4], b'\xff' * (96 * 64))
+        # The sun is on the right, with a different colour at its mirror.
+        self.assertNotEqual(pixels[4 * (26 * 96 + 63):][:4], pixels[4 * (26 * 96 + 32):][:4])
         (self.fw / 'a730_zap.b01').unlink()
         with self.assertRaises(ValueError):
-            ramdisk.build(ramdisk.GEN7_FILES, self.image)
+            ramdisk.build(ramdisk.GEN7_FILES, self.image, gpu_test=True)
         self.assertEqual(contents, self.contents())
 
     def test_bad_input_preserves_last_image(self):

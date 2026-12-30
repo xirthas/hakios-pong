@@ -13,6 +13,8 @@ import sys
 import tarfile
 import tempfile
 
+import gpu_texture
+
 PORT = Path(__file__).resolve().parent
 KERNEL = PORT.parent / 'hakios-xnu-kernel'
 TOOLS = KERNEL / 'tools'
@@ -179,7 +181,7 @@ def test_builder(tmp, test):
 
 
 def build(names, output=None, *, cpu_test=False, display_test=False, haptic_test=False, torch_test=False,
-          battery_test=False, sensor_data=None):
+          battery_test=False, sensor_data=None, gpu_test=False):
     tests = [name for name, enabled in [('cpu-test', cpu_test), ('display-test', display_test),
                                          ('haptic-test', haptic_test), ('torch-test', torch_test),
                                          ('sensor-test', sensor_data is not None), ('battery-test', battery_test)] if enabled]
@@ -190,6 +192,7 @@ def build(names, output=None, *, cpu_test=False, display_test=False, haptic_test
         raise ValueError('haptic test requires --fw haptic_ram.bin')
     if output is None:
         output = OUTPUT.with_name(test + '.img') if test else OUTPUT
+    pixels = gpu_texture.texture() if gpu_test else None
     files = dict(firmware_files(names))
     if sensor_data and any(p.parts[0] == 'sensors' for p in files):
         raise ValueError('cannot mix a sensor snapshot with --fw sensors/...')
@@ -209,10 +212,13 @@ def build(names, output=None, *, cpu_test=False, display_test=False, haptic_test
         image = Path(tmp) / 'root.img'
         builder = test_builder(Path(tmp), test + '.c') if test else TOOLS / 'qemu-root.sh'
         subprocess.run([builder, image], check=True)
-        if files:
+        if files or pixels:
             root = Path(tmp) / 'root'
             root.mkdir()
             unpack_base(image, root)
+            if pixels:
+                (root / 'gpu').mkdir()
+                (root / 'gpu/texture.bgra').write_bytes(pixels)
             for path, src in files.items():
                 dest = root / 'fw' / path
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -226,6 +232,10 @@ def build(names, output=None, *, cpu_test=False, display_test=False, haptic_test
             init = volume.lookup('/sbin/launchd')
             if not init or not volume.inode(init[0]).mode & 0o111:
                 raise ValueError('missing executable /sbin/launchd')
+            if pixels:
+                entry = volume.lookup('/gpu/texture.bgra')
+                if not entry or volume.inode(entry[0]).contents() != pixels:
+                    raise ValueError('GPU texture mismatch')
             for path, src in files.items():
                 entry = volume.lookup(f'/fw/{path}')
                 if not entry or volume.inode(entry[0]).contents() != src.read_bytes():
@@ -242,7 +252,7 @@ if __name__ == '__main__':
     parser.add_argument('--sensor-data', type=Path, help='include registry.tar and identity/ with --dsp-test both')
     tests = parser.add_mutually_exclusive_group()
     tests.add_argument('--gpu-test', action='store_true',
-                       help='build gen7.img with the stock A730 GMU, SQE and split ZAP files')
+                       help='build gen7.img with the stock A730 GMU, SQE, split ZAP and test texture')
     tests.add_argument('--dsp-test', choices=('adsp', 'both'),
                        help='include the ADSP or both DSP images and sample the battery source')
     tests.add_argument('--battery-test', action='store_true',
@@ -273,7 +283,8 @@ if __name__ == '__main__':
             output = OUTPUT.with_name('adsp-slpi.img' if args.dsp_test == 'both' else 'adsp.img')
         if args.sensor_data:
             output = OUTPUT.with_name('sensors.img')
-        build(args.fw, output, sensor_data=args.sensor_data, cpu_test=args.cpu_test, display_test=args.display_test,
-              haptic_test=args.haptic_test, torch_test=args.torch_test, battery_test=args.battery_test)
+        build(args.fw, output, gpu_test=args.gpu_test, sensor_data=args.sensor_data,
+              cpu_test=args.cpu_test, display_test=args.display_test, haptic_test=args.haptic_test,
+              torch_test=args.torch_test, battery_test=args.battery_test)
     except (OSError, ValueError, tarfile.TarError, apfs.ApfsError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
