@@ -64,6 +64,12 @@ fill_ib(uint32_t *ib, uint64_t dst, uint32_t color)
 		{ 0x8c2e, color & 255 }, { 0x8c2f, color >> 24 }
 	};
 	unsigned n = 0;
+	/* Match the start of a Freedreno A7xx IB. A BR-only submission
+	 * stalls here if the other command processor missed the IB. */
+	ib[n++] = 0x70e30001; /* CP_SET_MODE */
+	ib[n++] = 0;
+	ib[n++] = 0x70970001; /* CP_THREAD_CONTROL */
+	ib[n++] = 0x08000001; /* select BR, disable concurrent binning */
 	ib[n++] = 0x70e50001; /* CP_SET_MARKER, BLIT2DSCALE */
 	ib[n++] = 12;
 	for (unsigned i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
