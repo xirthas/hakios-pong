@@ -1,9 +1,3 @@
---- a/src/freedreno/common/freedreno_common.h
-+++ b/src/freedreno/common/freedreno_common.h
-@@ -13,1 +13,2 @@
--#include <tuple>
-+#include <tuple>
-+#include <type_traits>
 --- a/include/GL/osmesa.h
 +++ b/include/GL/osmesa.h
 @@ -108,1 +108,2 @@
