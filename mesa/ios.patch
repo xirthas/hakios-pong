@@ -1,0 +1,30 @@
+--- a/src/freedreno/common/freedreno_common.h
++++ b/src/freedreno/common/freedreno_common.h
+@@ -13,1 +13,2 @@
+-#include <tuple>
++#include <tuple>
++#include <type_traits>
+--- a/include/GL/osmesa.h
++++ b/include/GL/osmesa.h
+@@ -108,1 +108,2 @@
+-#define OSMESA_CONTEXT_MINOR_VERSION 0x37
++#define OSMESA_CONTEXT_MINOR_VERSION 0x37
++#define OSMESA_ES_PROFILE            0x38  /* HakiOS gl_osmesa.c */
+--- a/src/gallium/frontends/osmesa/osmesa.c
++++ b/src/gallium/frontends/osmesa/osmesa.c
+@@ -643,2 +643,3 @@
+          if (profile != OSMESA_CORE_PROFILE &&
++             profile != OSMESA_ES_PROFILE &&
+              profile != OSMESA_COMPAT_PROFILE)
+@@ -692,2 +693,4 @@
+       ? API_OPENGL_CORE : API_OPENGL_COMPAT;
++   if (profile == OSMESA_ES_PROFILE)
++      attribs.profile = API_OPENGLES2;
+    attribs.major = version_major;
+--- a/src/freedreno/drm/freedreno_pipe.c
++++ b/src/freedreno/drm/freedreno_pipe.c
+@@ -195,3 +195,3 @@
+       OUT_PKT7(ring, CP_EVENT_WRITE7, 4);
+-      OUT_RING(ring, CP_EVENT_WRITE_0_EVENT(CACHE_FLUSH_TS) |
++      OUT_RING(ring, CP_EVENT_WRITE7_0_EVENT(CACHE_CLEAN) |
+                CP_EVENT_WRITE7_0_WRITE_SRC(EV_WRITE_USER_32B) |

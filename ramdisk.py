@@ -143,19 +143,24 @@ def sensor_files(source, stage):
     return names
 
 
-def unpack_base(image, root):
+def unpack_base(image, root, *, volume_name='Root', skip=()):
     # Reuse the upstream build as-is, including its executable mode and empty mount points.
     with closing(apfs.Container(str(image))) as container:
-        volume = apfs.pick_volume(container, 'Root')
+        volume = apfs.pick_volume(container, volume_name)
         for path, _, oid, kind in apfs.walk(volume, apfs.ROOT_DIR_INO_NUM):
-            dest = root / path.lstrip('/')
+            rel = Path(path.lstrip('/'))
+            if '..' in rel.parts or not rel.parts:
+                raise ValueError(f'unexpected {volume_name} path: {path}')
+            if rel.parts[0] in skip:
+                continue
+            dest = root / rel
             node = volume.inode(oid)
             if kind == 4:
                 dest.mkdir()
             elif kind == 8:
                 dest.write_bytes(node.contents())
             else:
-                raise ValueError(f'unexpected qemu-root entry: {path}')
+                raise ValueError(f'unexpected {volume_name} entry: {path}')
             dest.chmod(node.mode & 0o777)
 
 

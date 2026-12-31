@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import struct
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -13,6 +15,7 @@ from unittest.mock import patch
 import check
 import gpu_texture
 import ramdisk
+from mesa import image as mesa_image
 
 
 class TestMotion(unittest.TestCase):
@@ -228,6 +231,41 @@ class TestRoot(unittest.TestCase):
         with self.assertRaises(ValueError):
             ramdisk.build(ramdisk.GEN7_FILES, self.image, gpu_test=True, gpu_client_test=True)
         self.assertEqual(contents, self.contents())
+
+    def test_mesa_helper_volume(self):
+        source = self.root / 'base'
+        for directory in ('etc', 'fw', 'sbin', 'lib', 'bin'):
+            (source / directory).mkdir(parents=True)
+        (source / 'fw/network').write_bytes(b'private')
+        (source / 'sbin/init').write_bytes(b'original')
+        (source / 'sbin/init').chmod(0o755)
+        (source / 'etc/rc.jobs').write_bytes(b'old jobs')
+        base = self.root / 'base.apfs'
+        subprocess.run([sys.executable, ramdisk.TOOLS / 'apfs/mkapfs.py',
+                        '-o', base, f'hakios={source}'], check=True)
+        original = base.read_bytes()
+        for name in ramdisk.GEN7_FILES:
+            (self.fw / name).write_bytes(name.encode())
+        (self.root / 'libOSMesa.8.dylib').write_bytes(b'library')
+        (self.root / 'mesa-test').write_bytes(b'client')
+        with self.assertRaises(ValueError):
+            mesa_image.build(base, self.root, base)
+        mesa_image.build(base, self.root, self.image)
+        self.assertEqual(base.read_bytes(), original)
+        with closing(ramdisk.apfs.Container(str(self.image))) as container:
+            v = ramdisk.apfs.pick_volume(container, 'hakios')
+            self.assertFalse(v.lookup('/fw/network'))
+            for path, data in [('/sbin/init', b'original'), ('/bin/mesa-test', b'client'),
+                               ('/lib/libOSMesa.8.dylib', b'library')]:
+                node = v.inode(v.lookup(path)[0])
+                self.assertEqual(node.contents(), data)
+                self.assertTrue(node.mode & 0o111)
+            self.assertEqual(v.inode(v.lookup('/etc/rc.jobs')[0]).contents(), b'/hakios/bin/mesa-test\n')
+        before = self.image.read_bytes()
+        (self.fw / ramdisk.GEN7_FILES[0]).unlink()
+        with self.assertRaises(ValueError):
+            mesa_image.build(base, self.root, self.image)
+        self.assertEqual(self.image.read_bytes(), before)
 
     def test_gpu_firmware_set(self):
         names = ('gmu_gen70000.bin', 'a730_sqe.fw', 'a730_zap.mdt', 'a730_zap.b01')
