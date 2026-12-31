@@ -170,6 +170,9 @@ def test_builder(tmp, test):
     script = tools / 'qemu-root.sh'
     script.symlink_to(TOOLS / script.name)
     includes = {'main.c': 'shell.h', 'threads.c': 'workers.h'}
+    if test == 'gpu-client-test.c':
+        # Reuse qemu-init's static Mach/IOKit helpers in this one program.
+        includes['iokit.c'] = 'client.h'
     for src in (TOOLS / 'qemu-init').iterdir():
         if src.suffix in ('.h', '.c'):
             (init / includes.get(src.name, src.name)).symlink_to(src)
@@ -181,15 +184,18 @@ def test_builder(tmp, test):
 
 
 def build(names, output=None, *, cpu_test=False, display_test=False, haptic_test=False, torch_test=False,
-          battery_test=False, sensor_data=None, gpu_test=False):
+          battery_test=False, sensor_data=None, gpu_test=False, gpu_client_test=False):
     tests = [name for name, enabled in [('cpu-test', cpu_test), ('display-test', display_test),
                                          ('haptic-test', haptic_test), ('torch-test', torch_test),
+                                         ('gpu-client-test', gpu_client_test),
                                          ('sensor-test', sensor_data is not None), ('battery-test', battery_test)] if enabled]
-    if len(tests) > 1:
+    if len(tests) + int(gpu_test) > 1:
         raise ValueError('choose one RAM disk test')
     test = tests[0] if tests else None
     if haptic_test and 'haptic_ram.bin' not in names:
         raise ValueError('haptic test requires --fw haptic_ram.bin')
+    if gpu_client_test and set(names) != set(GEN7_FILES):
+        raise ValueError('GPU client test requires the A730 firmware set')
     if output is None:
         output = OUTPUT.with_name(test + '.img') if test else OUTPUT
     textures = {'texture.bgra': gpu_texture.texture(), 'overlay.bgra': gpu_texture.overlay()} if gpu_test else {}
@@ -252,6 +258,8 @@ if __name__ == '__main__':
                         help=f'include one file relative to {FW}, repeatable')
     parser.add_argument('--sensor-data', type=Path, help='include registry.tar and identity/ with --dsp-test both')
     tests = parser.add_mutually_exclusive_group()
+    tests.add_argument('--gpu-client-test', action='store_true',
+                       help='build gpu-client-test.img with A730 firmware and an IOKit submission test')
     tests.add_argument('--gpu-test', action='store_true',
                        help='build gen7.img with the stock A730 GMU, SQE, split ZAP and test textures')
     tests.add_argument('--dsp-test', choices=('adsp', 'both'),
@@ -271,11 +279,11 @@ if __name__ == '__main__':
         output = None
         if args.sensor_data and args.dsp_test != 'both':
             parser.error('--sensor-data requires --dsp-test both')
-        if args.gpu_test:
+        if args.gpu_test or args.gpu_client_test:
             if args.fw:
-                parser.error('--gpu-test uses only the A730 firmware set, omit --fw')
+                parser.error('GPU testing uses only the A730 firmware set, omit --fw')
             args.fw = GEN7_FILES
-            output = OUTPUT.with_name('gen7.img')
+            output = OUTPUT.with_name('gpu-client-test.img' if args.gpu_client_test else 'gen7.img')
         if args.dsp_test:
             args.fw.extend(dsp_files('adsp'))
             if args.dsp_test == 'both':
@@ -284,7 +292,8 @@ if __name__ == '__main__':
             output = OUTPUT.with_name('adsp-slpi.img' if args.dsp_test == 'both' else 'adsp.img')
         if args.sensor_data:
             output = OUTPUT.with_name('sensors.img')
-        build(args.fw, output, gpu_test=args.gpu_test, sensor_data=args.sensor_data,
+        build(args.fw, output, gpu_test=args.gpu_test, gpu_client_test=args.gpu_client_test,
+              sensor_data=args.sensor_data,
               cpu_test=args.cpu_test, display_test=args.display_test, haptic_test=args.haptic_test,
               torch_test=args.torch_test, battery_test=args.battery_test)
     except (OSError, ValueError, tarfile.TarError, apfs.ApfsError, subprocess.CalledProcessError) as error:

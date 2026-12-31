@@ -214,6 +214,21 @@ class TestRoot(unittest.TestCase):
         self.assertNotIn(b'/dev/hakios-torch', probe['/sbin/launchd'][1])
         self.assertFalse((self.root / 'test.img').exists())
 
+    def test_gpu_client(self):
+        for name in ramdisk.GEN7_FILES:
+            (self.fw / name).write_bytes(name.encode())
+        ramdisk.build(ramdisk.GEN7_FILES, self.image, gpu_client_test=True)
+        contents = self.contents()
+        self.assertEqual({key for key in contents if key.startswith('/fw/')},
+                         {'/fw/' + name for name in ramdisk.GEN7_FILES})
+        self.assertNotIn('/gpu', contents)
+        self.assertIn(b'gpu-test: PASS', contents['/sbin/launchd'][1])
+        with self.assertRaises(ValueError):
+            ramdisk.build([], self.image, gpu_client_test=True)
+        with self.assertRaises(ValueError):
+            ramdisk.build(ramdisk.GEN7_FILES, self.image, gpu_test=True, gpu_client_test=True)
+        self.assertEqual(contents, self.contents())
+
     def test_gpu_firmware_set(self):
         names = ('gmu_gen70000.bin', 'a730_sqe.fw', 'a730_zap.mdt', 'a730_zap.b01')
         for name in (*names, 'a730_zap.elf', 'a730_zap.mbn'):
