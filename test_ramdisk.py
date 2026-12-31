@@ -261,6 +261,22 @@ class TestRoot(unittest.TestCase):
                 self.assertEqual(node.contents(), data)
                 self.assertTrue(node.mode & 0o111)
             self.assertEqual(v.inode(v.lookup('/etc/rc.jobs')[0]).contents(), b'/hakios/bin/mesa-test\n')
+        for name in ('metal-test', 'ArcturusEngine', 'Info.plist', 'test.metallib'):
+            (self.root / name).write_bytes(name.encode())
+        mesa_image.build(base, self.root, self.image, 'metal-test')
+        with closing(ramdisk.apfs.Container(str(self.image))) as container:
+            v = ramdisk.apfs.pick_volume(container, 'hakios')
+            self.assertFalse(v.lookup('/lib/libOSMesa.8.dylib'))
+            self.assertFalse(v.lookup('/fw/network'))
+            link = v.inode(v.lookup('/lib/HakiosMetal.bundle')[0])
+            self.assertEqual(link.symlink_target_bytes(), b'ArcturusEngine.bundle')
+            for path in ('/bin/metal-test', '/lib/ArcturusEngine.bundle/ArcturusEngine',
+                         '/lib/ArcturusEngine.bundle/Info.plist', '/lib/test.metallib'):
+                node = v.inode(v.lookup(path)[0])
+                self.assertEqual(node.contents(), Path(path).name.encode())
+                self.assertEqual(bool(node.mode & 0o111), not path.endswith(('.plist', '.metallib')))
+            self.assertEqual(v.inode(v.lookup('/etc/rc.jobs')[0]).contents(), b'/hakios/bin/metal-test\n')
+        self.assertEqual(base.read_bytes(), original)
         before = self.image.read_bytes()
         (self.fw / ramdisk.GEN7_FILES[0]).unlink()
         with self.assertRaises(ValueError):

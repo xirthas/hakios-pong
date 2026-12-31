@@ -17,6 +17,9 @@ def build(base, objects, output, client='mesa-test'):
     files = [('bin', client)]
     if client == 'mesa-test':
         files.append(('lib', 'libOSMesa.8.dylib'))
+    if client == 'metal-test':
+        files.extend([('lib/ArcturusEngine.bundle', 'ArcturusEngine'),
+                      ('lib/ArcturusEngine.bundle', 'Info.plist'), ('lib', 'test.metallib')])
     if base.resolve() == output.resolve():
         raise ValueError('keep the original Darwin helper volume')
     output.parent.mkdir(exist_ok=True, parents=True)
@@ -29,8 +32,13 @@ def build(base, objects, output, client='mesa-test'):
         for path, src in ramdisk.firmware_files(ramdisk.GEN7_FILES):
             shutil.copyfile(src, root / 'fw' / path)
         for directory, name in files:
+            (root / directory).mkdir(exist_ok=True, parents=True)
             shutil.copyfile(objects / name, root / directory / name)
-            (root / directory / name).chmod(0o755)
+            mode = 0o644 if name.endswith(('.plist', '.metallib')) else 0o755
+            (root / directory / name).chmod(mode)
+        if client == 'metal-test':
+            # IOAcceleratorES advertises HakiosMetal for existing System volumes.
+            (root / 'lib/HakiosMetal.bundle').symlink_to('ArcturusEngine.bundle')
         jobs = root / 'etc/rc.jobs'
         if not jobs.is_file() or not (root / 'sbin/init').is_file():
             raise ValueError('expected a Darwin helper volume with init and rc.jobs')
@@ -43,6 +51,10 @@ def build(base, objects, output, client='mesa-test'):
             raise ValueError('graphics helper volume too large for the loader')
         with closing(ramdisk.apfs.Container(str(image))) as container:
             volume = ramdisk.apfs.pick_volume(container, 'hakios')
+            if client == 'metal-test':
+                link = volume.lookup('/lib/HakiosMetal.bundle')
+                if not link or volume.inode(link[0]).symlink_target_bytes() != b'ArcturusEngine.bundle':
+                    raise ValueError('missing Metal bundle alias')
             for path in ('/sbin/init', '/etc/rc.jobs', *(f'/{d}/{name}' for d, name in files),
                          *('/fw/' + name for name in ramdisk.GEN7_FILES)):
                 entry = volume.lookup(path)
@@ -53,7 +65,7 @@ def build(base, objects, output, client='mesa-test'):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--client', choices=['mesa-test', 'arc-test'], default='mesa-test')
+    parser.add_argument('--client', choices=['mesa-test', 'arc-test', 'metal-test'], default='mesa-test')
     parser.add_argument('base', type=Path)
     parser.add_argument('objects', type=Path)
     parser.add_argument('output', type=Path)
