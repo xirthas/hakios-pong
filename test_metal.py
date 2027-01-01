@@ -47,3 +47,36 @@ class TestMetalLibrary(unittest.TestCase):
             self.assertEqual(blob[code+offset:code+offset+n], module)
             pos = end
         self.assertEqual(blob[pos:pub], b'ENDT')
+
+
+class TestCompositor(unittest.TestCase):
+    def test_require_swapped_gpu_surfaces_and_clean_stop(self):
+        from metal.verify_ca import verify
+        log = """cmdline: gpu=1 metal=1 metal_only=backboardd metal_fps=1 cpus=7
+== KERNEL LOG ==
+ArcturusEngine[backboardd 39]: device: Adreno 730v3 (chip 0x7030002)
+ArcturusEngine[backboardd 39]: a render target over surface 12: 828x1792, format 80
+ArcturusEngine[backboardd 39]: linked VS+FS
+ArcturusEngine[backboardd 39]: fps: ... passes timed by the GPU: 10 ms in all, draw 828x1792
+MiniIOMobileFramebuffer: the last swap's surface 12: its last GPU submission 5
+MiniIOMobileFramebuffer: the last swap's surface 12: its last GPU submission 9
+--- loader_return_after expired ---
+adreno7: shutdown PASS fence 10/10 idle 1 global fault 0 reset 1 detached 6
+== END OF LOG ==
+"""
+        self.assertEqual(verify(log), ('backboardd 39', 2, 10))
+        for before, after in [('submission 9', 'submission 5'), ('submission 9', 'submission 11'),
+                              ('surface 12: 828', 'surface 7: 828'), ('10/10', '9/10'),
+                              ('linked VS+FS', 'refused: pipeline'), ('global fault 0', 'global fault 1'),
+                              ('== END OF LOG ==', ''), ('metal_only=backboardd', 'metal_all=1'),
+                              ('linked VS+FS', 'linked VS+FS\nhakios: crash backboardd[39] signal 6'),
+                              ('linked VS+FS', 'linked VS+FS\nArcturusEngine[other 38]: device: Adreno')]:
+            with self.subTest(after=after), self.assertRaises(ValueError):
+                verify(log.replace(before, after))
+
+    def test_motion_samples_exclude_short_bursts_and_replayed_lines(self):
+        from metal.verify_ca import motion_samples
+        frame = 'fps: 2.001: 20 frames, 19.8 a second while moving (19 in 960 ms)\n'
+        short = 'fps: 1.001: 3 frames, 10.0 a second while moving (2 in 200 ms)\n'
+        text = frame + '== KERNEL LOG ==\n' + short + frame + '--- loader_return_after expired ---\n' + frame
+        self.assertEqual(motion_samples(text), [19.8])
