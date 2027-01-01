@@ -1,5 +1,8 @@
 # Metal через Arcturus Engine
 
+Для [композиции интерфейса в backboardd](CoreAnimation.md) используется
+другой малый диск из той же сборки. Ниже описан автономный тест API.
+
 На Nothing Phone (2) A065 с 12 ГиБ и Darwin 27.2 проверен системный API Metal.
 [Клиент](probe.m) вызывает `MTLCreateSystemDefaultDevice()`. Metal читает
 свойства IOAcceleratorES и загружает класс `ArcturusDevice` из плагина.
