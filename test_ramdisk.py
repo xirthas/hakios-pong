@@ -276,6 +276,19 @@ class TestRoot(unittest.TestCase):
                 self.assertEqual(node.contents(), Path(path).name.encode())
                 self.assertEqual(bool(node.mode & 0o111), not path.endswith(('.plist', '.metallib')))
             self.assertEqual(v.inode(v.lookup('/etc/rc.jobs')[0]).contents(), b'/hakios/bin/metal-test\n')
+        # The compositor image must work without the probe or its library.
+        (self.root / 'metal-test').unlink()
+        (self.root / 'test.metallib').unlink()
+        mesa_image.build(base, self.root, self.image, 'backboardd')
+        with closing(ramdisk.apfs.Container(str(self.image))) as container:
+            v = ramdisk.apfs.pick_volume(container, 'hakios')
+            self.assertTrue(v.lookup('/lib/ArcturusEngine.bundle/ArcturusEngine'))
+            self.assertEqual(v.inode(v.lookup('/lib/HakiosMetal.bundle')[0]).symlink_target_bytes(),
+                             b'ArcturusEngine.bundle')
+            for path in ('/bin/metal-test', '/lib/test.metallib', '/fw/network', '/lib/libOSMesa.8.dylib'):
+                self.assertFalse(v.lookup(path))
+            jobs = v.inode(v.lookup('/etc/rc.jobs')[0]).contents()
+            self.assertFalse([line for line in jobs.splitlines() if line and not line.startswith(b'#')])
         self.assertEqual(base.read_bytes(), original)
         before = self.image.read_bytes()
         (self.fw / ramdisk.GEN7_FILES[0]).unlink()

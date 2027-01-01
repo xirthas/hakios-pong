@@ -26,3 +26,6 @@ pac_strip "$OBJ/metal-test"
 "$LDID" -Cadhoc -S "$OBJ/metal-test"
 python3 "$port/mesa/image.py" --client metal-test "${MESA_ROOT:-$IOS/root26-static.apfs}" "$OBJ" "$OBJ/metal.apfs"
 echo "BENCH_RAMDISK=$OBJ/metal.apfs"
+# A second, isolated volume uses Darwin's own window server and QuartzCore shaders.
+python3 "$port/mesa/image.py" --client backboardd "${MESA_ROOT:-$IOS/root26-static.apfs}" "$OBJ" "$OBJ/coreanimation.apfs"
+echo "CoreAnimation: BENCH_RAMDISK=$OBJ/coreanimation.apfs"

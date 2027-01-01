@@ -14,12 +14,18 @@ import ramdisk
 
 
 def build(base, objects, output, client='mesa-test'):
-    files = [('bin', client)]
+    # backboardd is started by Darwin. It needs the plug-in, with no
+    # separate GPU client competing for the device or running demo jobs.
+    compositor = client == 'backboardd'
+    plugin = compositor or client == 'metal-test'
+    files = [] if compositor else [('bin', client)]
     if client == 'mesa-test':
         files.append(('lib', 'libOSMesa.8.dylib'))
-    if client == 'metal-test':
+    if plugin:
         files.extend([('lib/ArcturusEngine.bundle', 'ArcturusEngine'),
-                      ('lib/ArcturusEngine.bundle', 'Info.plist'), ('lib', 'test.metallib')])
+                      ('lib/ArcturusEngine.bundle', 'Info.plist')])
+    if client == 'metal-test':
+        files.append(('lib', 'test.metallib'))
     if base.resolve() == output.resolve():
         raise ValueError('keep the original Darwin helper volume')
     output.parent.mkdir(exist_ok=True, parents=True)
@@ -36,13 +42,13 @@ def build(base, objects, output, client='mesa-test'):
             shutil.copyfile(objects / name, root / directory / name)
             mode = 0o644 if name.endswith(('.plist', '.metallib')) else 0o755
             (root / directory / name).chmod(mode)
-        if client == 'metal-test':
+        if plugin:
             # IOAcceleratorES advertises HakiosMetal for existing System volumes.
             (root / 'lib/HakiosMetal.bundle').symlink_to('ArcturusEngine.bundle')
         jobs = root / 'etc/rc.jobs'
         if not jobs.is_file() or not (root / 'sbin/init').is_file():
             raise ValueError('expected a Darwin helper volume with init and rc.jobs')
-        jobs.write_text(f'/hakios/bin/{client}\n')
+        jobs.write_text('# CoreAnimation runs in backboardd\n' if compositor else f'/hakios/bin/{client}\n')
         image = Path(tmp) / 'mesa.apfs'
         subprocess.run([sys.executable, ramdisk.TOOLS / 'apfs/mkapfs.py',
                         '-o', image, f'hakios={root}'], check=True)
@@ -51,7 +57,7 @@ def build(base, objects, output, client='mesa-test'):
             raise ValueError('graphics helper volume too large for the loader')
         with closing(ramdisk.apfs.Container(str(image))) as container:
             volume = ramdisk.apfs.pick_volume(container, 'hakios')
-            if client == 'metal-test':
+            if plugin:
                 link = volume.lookup('/lib/HakiosMetal.bundle')
                 if not link or volume.inode(link[0]).symlink_target_bytes() != b'ArcturusEngine.bundle':
                     raise ValueError('missing Metal bundle alias')
@@ -65,7 +71,7 @@ def build(base, objects, output, client='mesa-test'):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--client', choices=['mesa-test', 'arc-test', 'metal-test'], default='mesa-test')
+    parser.add_argument('--client', choices=['mesa-test', 'arc-test', 'metal-test', 'backboardd'], default='mesa-test')
     parser.add_argument('base', type=Path)
     parser.add_argument('objects', type=Path)
     parser.add_argument('output', type=Path)
